@@ -103,13 +103,13 @@ func isNodeAllowed(allow AllowFunc, nodeID string) bool {
 
 func defaultYamuxConfig() *yamux.Config {
 	cfg := yamux.DefaultConfig()
-	cfg.AcceptBacklog = 512
+	cfg.AcceptBacklog = 1024
 	cfg.EnableKeepAlive = true
-	cfg.KeepAliveInterval = 15 * time.Second
-	cfg.ConnectionWriteTimeout = 15 * time.Second
+	cfg.KeepAliveInterval = 20 * time.Second
+	cfg.ConnectionWriteTimeout = 20 * time.Second
 	cfg.MaxStreamWindowSize = 4 * 1024 * 1024 // 4 MiB for high-BDP Iran<->Europe links
 	cfg.StreamOpenTimeout = 15 * time.Second
-	cfg.StreamCloseTimeout = 30 * time.Second
+	cfg.StreamCloseTimeout = 15 * time.Second
 	cfg.LogOutput = os.Stderr
 	return cfg
 }

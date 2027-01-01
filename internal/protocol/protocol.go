@@ -260,17 +260,19 @@ func ProxyBidirectional(a, b net.Conn, tx, rx *atomic.Int64) {
 		bufPtr := bufPool.Get().(*[]byte)
 		defer bufPool.Put(bufPtr)
 
-		n, _ := io.CopyBuffer(dst, src, *bufPtr)
+		n, err := io.CopyBuffer(dst, src, *bufPtr)
 		if counter != nil && n > 0 {
 			counter.Add(n)
 		}
 
 		if cw, ok := dst.(closeWriter); ok {
 			_ = cw.CloseWrite()
+		} else if err != nil && !errors.Is(err, io.EOF) {
+			// Abnormal disconnect: tear down peer immediately to prevent zombie stream buildup.
+			_ = dst.Close()
 		} else {
-			// For transports without native half-close (e.g. yamux), allow a short
-			// grace window for in-flight response bytes before closing the peer.
-			_ = dst.SetReadDeadline(time.Now().Add(3 * time.Second))
+			// Clean EOF on mux streams without CloseWrite: brief 300ms drain window for trailing bytes.
+			_ = dst.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
 		}
 	}
 

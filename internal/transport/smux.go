@@ -12,11 +12,11 @@ func defaultSmuxConfig() *smux.Config {
 	cfg := smux.DefaultConfig()
 	cfg.Version = 2
 	cfg.KeepAliveDisabled = false
-	cfg.KeepAliveInterval = 10 * time.Second
-	cfg.KeepAliveTimeout = 30 * time.Second
+	cfg.KeepAliveInterval = 15 * time.Second
+	cfg.KeepAliveTimeout = 45 * time.Second
 	cfg.MaxFrameSize = 32768
-	cfg.MaxReceiveBuffer = 4 * 1024 * 1024
-	cfg.MaxStreamBuffer = 1 * 1024 * 1024
+	cfg.MaxReceiveBuffer = 16 * 1024 * 1024
+	cfg.MaxStreamBuffer = 2 * 1024 * 1024
 	return cfg
 }
 

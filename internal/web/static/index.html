@@ -422,7 +422,7 @@
           </div>
           <div>
             <label data-i18n="poolSize">تعداد کانال موازی (Pool)</label>
-            <input id="pairPool" type="number" min="1" max="32" value="4" />
+            <input id="pairPool" type="number" min="1" max="64" value="12" />
           </div>
         </div>
 
@@ -870,6 +870,7 @@ async function refreshHub() {
           <td><span class="badge ${online ? 'ok' : 'err'}"><span class="dot"></span>${online ? 'ONLINE' : 'OFFLINE'}</span></td>
           <td>
             <div class="btn-row">
+              ${peer.addr ? `<button class="btn btn-sm" onclick="changePool('${esc(id)}', ${peer.pool_size || 4})">⚡ Pool (${peer.pool_size || 4})</button>` : ''}
               ${peer.addr ? `<button class="btn btn-sm" onclick="rebenchmarkPeer('${esc(id)}')">${I18N[lang].retest}</button>` : ''}
               ${peer.addr ? `<button class="btn btn-sm btn-danger" onclick="removePeer('${esc(id)}')">${I18N[lang].remove}</button>` : ''}
             </div>
@@ -1072,6 +1073,18 @@ window.applyBenchChoice = async function(tr) {
     $('pairNodeId').value = '';
     $('pairPreview').classList.add('hidden');
     $('benchBox').classList.add('hidden');
+    await refreshHub();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.changePool = async function(nodeId, curPool) {
+  const val = prompt(`تعداد کانال موازی (Pool Size) برای ${nodeId} (پیشنهادی برای سرور شلوغ: 12 تا 24، حداکثر 64):`, String(Math.max(curPool || 4, 12)));
+  if (!val) return;
+  const n = parseInt(val, 10);
+  if (!n || n < 1 || n > 64) { showToast('عدد بین ۱ تا ۶۴ وارد کنید', true); return; }
+  try {
+    await api('/api/hub/connect', { method: 'POST', body: JSON.stringify({ node_id: nodeId, pool_size: n }) });
+    showToast(`تعداد کانال‌های ${nodeId} به ${n} تغییر یافت!`);
     await refreshHub();
   } catch (e) { showToast(e.message, true); }
 };

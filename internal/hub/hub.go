@@ -62,10 +62,16 @@ type ListenerStatus struct {
 	Strategy   string   `json:"strategy"`
 }
 
+type pooledSession struct {
+	sess        transport.MuxSession
+	active      atomic.Int64
+	failedPings atomic.Int32
+}
+
 type nodeEntry struct {
 	id            string
 	mu            sync.Mutex
-	sessions      []transport.MuxSession
+	sessions      []*pooledSession
 	rrIdx         uint64
 	rttMs         float64
 	remoteIP      string
@@ -75,11 +81,12 @@ type nodeEntry struct {
 	bytesRX       atomic.Int64
 }
 
-func (n *nodeEntry) addSession(sess transport.MuxSession) int {
+func (n *nodeEntry) addSession(sess transport.MuxSession) (*pooledSession, int) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.pruneLocked()
-	n.sessions = append(n.sessions, sess)
+	ps := &pooledSession{sess: sess}
+	n.sessions = append(n.sessions, ps)
 	if sess.RemoteAddr() != nil {
 		host, _, err := net.SplitHostPort(sess.RemoteAddr().String())
 		if err == nil {
@@ -89,14 +96,14 @@ func (n *nodeEntry) addSession(sess transport.MuxSession) int {
 		}
 	}
 	n.lastSeen = time.Now()
-	return len(n.sessions)
+	return ps, len(n.sessions)
 }
 
 func (n *nodeEntry) pruneLocked() {
 	alive := n.sessions[:0]
-	for _, s := range n.sessions {
-		if !s.IsClosed() {
-			alive = append(alive, s)
+	for _, ps := range n.sessions {
+		if !ps.sess.IsClosed() {
+			alive = append(alive, ps)
 		}
 	}
 	n.sessions = alive
@@ -109,25 +116,38 @@ func (n *nodeEntry) healthySessionCount() int {
 	return len(n.sessions)
 }
 
-func (n *nodeEntry) pickSession() transport.MuxSession {
+// pickSession selects the healthy pooled session with the fewest active streams (least-loaded),
+// using round-robin starting offset to break ties evenly across all channels.
+func (n *nodeEntry) pickSession() *pooledSession {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.pruneLocked()
-	if len(n.sessions) == 0 {
+	total := len(n.sessions)
+	if total == 0 {
 		return nil
 	}
-	idx := int(n.rrIdx % uint64(len(n.sessions)))
+	start := int(n.rrIdx % uint64(total))
 	n.rrIdx++
-	return n.sessions[idx]
+	best := n.sessions[start]
+	bestLoad := best.active.Load()
+	for i := 1; i < total; i++ {
+		cand := n.sessions[(start+i)%total]
+		load := cand.active.Load()
+		if load < bestLoad {
+			best = cand
+			bestLoad = load
+		}
+	}
+	return best
 }
 
-func (n *nodeEntry) removeSession(target transport.MuxSession) {
+func (n *nodeEntry) removeSession(target *pooledSession) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	alive := n.sessions[:0]
-	for _, s := range n.sessions {
-		if s != target && !s.IsClosed() {
-			alive = append(alive, s)
+	for _, ps := range n.sessions {
+		if ps != target && !ps.sess.IsClosed() {
+			alive = append(alive, ps)
 		}
 	}
 	n.sessions = alive
@@ -347,8 +367,8 @@ func (h *Hub) Close() {
 	h.nodesMu.Lock()
 	for _, n := range h.nodes {
 		n.mu.Lock()
-		for _, s := range n.sessions {
-			_ = s.Close()
+		for _, ps := range n.sessions {
+			_ = ps.sess.Close()
 		}
 		n.sessions = nil
 		n.mu.Unlock()
@@ -638,12 +658,12 @@ func (h *Hub) onAcceptedSession(acc transport.AcceptedSession) {
 	}
 	h.nodesMu.Unlock()
 
-	count := entry.addSession(acc.Session)
+	ps, count := entry.addSession(acc.Session)
 	log.Printf("[hub] foreign node %q connected (slot=%d, remote=%s, pool_active=%d)",
 		acc.Info.NodeID, acc.Info.PoolSlot, acc.Session.RemoteAddr(), count)
 
 	// Immediately measure initial RTT
-	go h.pingSession(h.runCtx, entry, acc.Session)
+	go h.pingSession(h.runCtx, entry, ps)
 }
 
 func (h *Hub) pingLoop(ctx context.Context) {
@@ -670,52 +690,54 @@ func (h *Hub) pingLoop(ctx context.Context) {
 			h.nodesMu.RUnlock()
 
 			for _, n := range entries {
-				sess := n.pickSession()
-				if sess == nil {
+				ps := n.pickSession()
+				if ps == nil {
 					continue
 				}
-				go h.pingSession(ctx, n, sess)
+				go h.pingSession(ctx, n, ps)
 			}
 		}
 	}
 }
 
-func (h *Hub) pingSession(ctx context.Context, entry *nodeEntry, sess transport.MuxSession) {
+func (h *Hub) pingSession(ctx context.Context, entry *nodeEntry, ps *pooledSession) {
 	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
+	recordFail := func(step string, err error) {
+		strikes := ps.failedPings.Add(1)
+		log.Printf("[hub] ping %s failed for %q (strike %d/2): %v", step, entry.id, strikes, err)
+		if strikes >= 2 || ps.sess.IsClosed() {
+			_ = ps.sess.Close()
+			entry.removeSession(ps)
+		}
+	}
+
 	start := time.Now()
-	st, err := sess.OpenStream(pingCtx)
+	st, err := ps.sess.OpenStream(pingCtx)
 	if err != nil {
-		log.Printf("[hub] ping OpenStream failed for %q: %v", entry.id, err)
-		_ = sess.Close()
-		entry.removeSession(sess)
+		recordFail("OpenStream", err)
 		return
 	}
 	defer st.Close()
 	_ = st.SetDeadline(time.Now().Add(10 * time.Second))
 
 	if err := protocol.WriteStreamHeader(st, protocol.StreamTypePing, ""); err != nil {
-		log.Printf("[hub] ping WriteStreamHeader failed for %q: %v", entry.id, err)
-		_ = sess.Close()
-		entry.removeSession(sess)
+		recordFail("WriteStreamHeader", err)
 		return
 	}
 	var payload [8]byte
 	binary.BigEndian.PutUint64(payload[:], uint64(start.UnixNano()))
 	if _, err := st.Write(payload[:]); err != nil {
-		log.Printf("[hub] ping Write failed for %q: %v", entry.id, err)
-		_ = sess.Close()
-		entry.removeSession(sess)
+		recordFail("Write", err)
 		return
 	}
 	var echo [8]byte
 	if _, err := io.ReadFull(st, echo[:]); err != nil {
-		log.Printf("[hub] ping ReadFull echo failed for %q: %v", entry.id, err)
-		_ = sess.Close()
-		entry.removeSession(sess)
+		recordFail("ReadFull echo", err)
 		return
 	}
+	ps.failedPings.Store(0)
 	rttMs := float64(time.Since(start).Microseconds()) / 1000.0
 	entry.updateRTT(rttMs)
 }
@@ -777,57 +799,60 @@ func (h *Hub) getRouteRRCounter(key string) *atomic.Uint64 {
 	return c
 }
 
-func (h *Hub) openStreamForMapping(ctx context.Context, m *config.PortMapping, streamType byte) (*nodeEntry, net.Conn, error) {
+func (h *Hub) openStreamForMapping(ctx context.Context, m *config.PortMapping, streamType byte) (*nodeEntry, *pooledSession, net.Conn, error) {
 	candidates := h.selectCandidateNodes(m)
 	if len(candidates) == 0 {
-		return nil, nil, fmt.Errorf("no healthy foreign node connected for %v", m.Nodes)
+		return nil, nil, nil, fmt.Errorf("no healthy foreign node connected for %v", m.Nodes)
+	}
+
+	replyTimeout := 8 * time.Second
+	if len(candidates) > 1 {
+		// Faster failover when backup foreign nodes exist
+		replyTimeout = 3 * time.Second
 	}
 
 	var lastErr error
 	for _, entry := range candidates {
-		// Try up to 2 sessions in the node's pool in case one just closed
+		// Try up to 2 least-loaded sessions in the node's pool
 		for attempt := 0; attempt < 2; attempt++ {
-			sess := entry.pickSession()
-			if sess == nil {
+			ps := entry.pickSession()
+			if ps == nil {
 				break
 			}
 			openCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			st, err := sess.OpenStream(openCtx)
+			st, err := ps.sess.OpenStream(openCtx)
 			cancel()
 			if err != nil {
 				lastErr = err
-				_ = sess.Close()
-				entry.removeSession(sess)
+				_ = ps.sess.Close()
+				entry.removeSession(ps)
 				continue
 			}
 
-			_ = st.SetDeadline(time.Now().Add(3 * time.Second))
+			_ = st.SetDeadline(time.Now().Add(replyTimeout))
 			if err := protocol.WriteStreamHeader(st, streamType, m.TargetAddr); err != nil {
 				lastErr = err
 				_ = st.Close()
-				_ = sess.Close()
-				entry.removeSession(sess)
+				if ps.sess.IsClosed() {
+					entry.removeSession(ps)
+				}
 				continue
 			}
 			if err := protocol.ReadStreamReply(st); err != nil {
 				lastErr = err
 				_ = st.Close()
-				var ne net.Error
-				if errors.As(err, &ne) && ne.Timeout() {
-					_ = sess.Close()
-					entry.removeSession(sess)
-				}
-				// Target dial or dead peer failed on this foreign node; try next failover node if any
+				// Never tear down a live multiplexed session carrying other users on one slow stream!
+				// Move immediately to the next failover candidate if any.
 				break
 			}
 			_ = st.SetDeadline(time.Time{})
-			return entry, st, nil
+			return entry, ps, st, nil
 		}
 	}
 	if lastErr == nil {
 		lastErr = errors.New("all candidate foreign nodes failed")
 	}
-	return nil, nil, lastErr
+	return nil, nil, nil, lastErr
 }
 
 func (h *Hub) serveTCPListener(ctx context.Context, ln net.Listener, al *activeListener) {
@@ -850,20 +875,25 @@ func (h *Hub) handleTCPClient(ctx context.Context, clientConn net.Conn, m *confi
 		_ = tc.SetKeepAlivePeriod(15 * time.Second)
 	}
 
-	entry, stream, err := h.openStreamForMapping(ctx, m, protocol.StreamTypeTCP)
+	entry, ps, stream, err := h.openStreamForMapping(ctx, m, protocol.StreamTypeTCP)
 	if err != nil {
 		_ = clientConn.Close()
 		return
 	}
 
 	entry.activeStreams.Add(1)
-	defer entry.activeStreams.Add(-1)
+	ps.active.Add(1)
+	defer func() {
+		ps.active.Add(-1)
+		entry.activeStreams.Add(-1)
+	}()
 
 	protocol.ProxyBidirectional(clientConn, stream, &entry.bytesTX, &entry.bytesRX)
 }
 
 type udpClientSession struct {
 	entry      *nodeEntry
+	ps         *pooledSession
 	stream     net.Conn
 	writeMu    sync.Mutex
 	lastActive atomic.Int64
@@ -873,6 +903,9 @@ type udpClientSession struct {
 func (s *udpClientSession) close() {
 	if s.closed.CompareAndSwap(false, true) {
 		_ = s.stream.Close()
+		if s.ps != nil {
+			s.ps.active.Add(-1)
+		}
 		s.entry.activeStreams.Add(-1)
 	}
 }
@@ -942,13 +975,15 @@ func (h *Hub) serveUDPListener(ctx context.Context, uc *net.UDPConn, al *activeL
 
 		if !exists {
 			m := al.mapping.Load()
-			entry, stream, err := h.openStreamForMapping(ctx, m, protocol.StreamTypeUDP)
+			entry, ps, stream, err := h.openStreamForMapping(ctx, m, protocol.StreamTypeUDP)
 			if err != nil {
 				continue
 			}
 			entry.activeStreams.Add(1)
+			ps.active.Add(1)
 			newSess := &udpClientSession{
 				entry:  entry,
+				ps:     ps,
 				stream: stream,
 			}
 			newSess.lastActive.Store(time.Now().UnixNano())

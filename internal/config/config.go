@@ -266,10 +266,10 @@ func (c *Config) ApplyDefaults() {
 				c.Peers[i].Token = c.Token
 			}
 			if c.Peers[i].PoolSize <= 0 {
-				c.Peers[i].PoolSize = 4
+				c.Peers[i].PoolSize = 8
 			}
-			if c.Peers[i].PoolSize > 32 {
-				c.Peers[i].PoolSize = 32
+			if c.Peers[i].PoolSize > 64 {
+				c.Peers[i].PoolSize = 64
 			}
 			if c.Peers[i].TLS.SNI == "" {
 				c.Peers[i].TLS.SNI = c.TLS.SNI
@@ -288,10 +288,10 @@ func (c *Config) ApplyDefaults() {
 		}
 	case ModeNode:
 		if c.PoolSize <= 0 {
-			c.PoolSize = 4
+			c.PoolSize = 8
 		}
-		if c.PoolSize > 32 {
-			c.PoolSize = 32
+		if c.PoolSize > 64 {
+			c.PoolSize = 64
 		}
 		if c.ReconnectMin.Duration <= 0 {
 			c.ReconnectMin.Duration = 1 * time.Second

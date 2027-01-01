@@ -132,8 +132,8 @@ func TestSmartAutoBenchmarkAndRemoteApply(t *testing.T) {
 	if !agentUsed {
 		t.Fatal("expected Foreign Agent API to be reachable and used for multi-protocol benchmark")
 	}
-	if len(results) != 8 {
-		t.Fatalf("expected 8 transport benchmark results, got %d", len(results))
+	if len(results) != 12 {
+		t.Fatalf("expected 12 transport benchmark results, got %d", len(results))
 	}
 
 	recCount := 0
@@ -152,11 +152,11 @@ func TestSmartAutoBenchmarkAndRemoteApply(t *testing.T) {
 		t.Fatalf("expected exactly 1 recommended transport, got %d", recCount)
 	}
 
-	// Verify 1-click remote apply switches Foreign Node permanently to tcp-mux
-	if err := web.ApplyRemoteTransport(ctx, panelSrv.Addr(), token, config.TransportTCP, "aparat.com", "/api/v2/stream"); err != nil {
+	// Verify 1-click remote apply switches Foreign Node permanently to utls-wss-direct
+	if err := web.ApplyRemoteTransport(ctx, panelSrv.Addr(), token, config.TransportUTLSWSSDirect, "aparat.com", "/api/v2/stream"); err != nil {
 		t.Fatalf("ApplyRemoteTransport: %v", err)
 	}
-	if got := nObj.Snapshot().Transport; got != config.TransportTCP {
-		t.Fatalf("expected node transport %q after apply, got %q", config.TransportTCP, got)
+	if got := nObj.Snapshot().Transport; got != config.TransportUTLSWSSDirect {
+		t.Fatalf("expected node transport %q after apply, got %q", config.TransportUTLSWSSDirect, got)
 	}
 }

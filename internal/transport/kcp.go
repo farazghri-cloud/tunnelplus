@@ -30,9 +30,11 @@ func tuneKCP(sess *kcp.UDPSession) {
 	sess.SetWriteDelay(false)
 	// Fast/turbo mode: nodelay=1, interval=10ms, resend=2, nc=1 (disables slow TCP-like cwnd collapse under loss!)
 	sess.SetNoDelay(1, 10, 2, 1)
-	sess.SetWindowSize(1024, 1024)
+	sess.SetWindowSize(2048, 2048)
 	sess.SetMtu(1350)
 	sess.SetACKNoDelay(true)
+	_ = sess.SetReadBuffer(8 * 1024 * 1024)
+	_ = sess.SetWriteBuffer(8 * 1024 * 1024)
 }
 
 type kcpServer struct {
@@ -51,8 +53,8 @@ func newKCPServer(cfg *config.Config, allow AllowFunc, onSession SessionHandler)
 	if err != nil {
 		return nil, fmt.Errorf("kcp listen %s: %w", cfg.Listen, err)
 	}
-	_ = ln.SetReadBuffer(4 * 1024 * 1024)
-	_ = ln.SetWriteBuffer(4 * 1024 * 1024)
+	_ = ln.SetReadBuffer(8 * 1024 * 1024)
+	_ = ln.SetWriteBuffer(8 * 1024 * 1024)
 	return &kcpServer{
 		cfg:       cfg,
 		allow:     allow,
@@ -136,7 +138,8 @@ func dialKCP(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessi
 		_ = conn.Close()
 		return nil, fmt.Errorf("kcp handshake write: %w", err)
 	}
-	if err := protocol.ReadHandshakeReply(conn); err != nil {
+	caps, err := protocol.ReadHandshakeReplyCaps(conn)
+	if err != nil {
 		stopWatch()
 		_ = conn.Close()
 		return nil, err
@@ -149,5 +152,5 @@ func dialKCP(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessi
 		_ = conn.Close()
 		return nil, fmt.Errorf("kcp smux client: %w", err)
 	}
-	return &smuxSession{sess: sm}, nil
+	return &smuxSession{sess: sm, fastOpen: caps&protocol.HandshakeCapFastOpen != 0}, nil
 }

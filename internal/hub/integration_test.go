@@ -419,6 +419,10 @@ func runMultiNodeScenario(t *testing.T, tr string) {
 
 func TestEndToEndDirectModeAllTransports(t *testing.T) {
 	transports := []string{
+		config.TransportUTLSWSSDirect,
+		config.TransportUTLSDirect,
+		config.TransportRawDirect,
+		config.TransportTCPDirect,
 		config.TransportUTLSWSS,
 		config.TransportUTLSTLS,
 		config.TransportH2,
@@ -575,6 +579,10 @@ func runDirectMultiNodeScenario(t *testing.T, tr string) {
 
 	if got := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortDE), "hello"); got != "DIRECT-DE:hello" {
 		t.Fatalf("direct DE TCP got %q", got)
+	}
+	// Fire a quick second and third request to exercise both pre-warmed standby & burst dial + 0-RTT Fast Open
+	if got := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortDE), "burst-2"); got != "DIRECT-DE:burst-2" {
+		t.Fatalf("direct DE TCP burst-2 got %q", got)
 	}
 	if got := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortNL), "world"); got != "DIRECT-NL:world" {
 		t.Fatalf("direct NL TCP got %q", got)

@@ -24,10 +24,14 @@ const (
 	HandshakeErrDeny  byte = 0x03
 	HandshakeErrProto byte = 0x04
 
-	StreamTypeTCP   byte = 0x01
-	StreamTypeUDP   byte = 0x02
-	StreamTypePing  byte = 0x03
-	StreamTypeBench byte = 0x04
+	// Handshake capability bitmask sent in reply byte[1] when status == HandshakeOK.
+	HandshakeCapFastOpen byte = 0x01
+
+	StreamTypeTCP     byte = 0x01
+	StreamTypeUDP     byte = 0x02
+	StreamTypePing    byte = 0x03
+	StreamTypeBench   byte = 0x04
+	StreamTypeTCPFast byte = 0x11 // 0-RTT optimistic TCP open (no StreamReplyOK wait)
 
 	StreamReplyOK   byte = 0x00
 	StreamReplyFail byte = 0x01
@@ -37,7 +41,7 @@ const (
 
 var bufPool = sync.Pool{
 	New: func() any {
-		b := make([]byte, 32*1024)
+		b := make([]byte, 64*1024)
 		return &b
 	},
 }
@@ -130,11 +134,12 @@ func ReadAndVerifyHandshake(r io.Reader, token string) (HandshakeInfo, byte, err
 }
 
 // WriteHandshakeReply writes the 2-byte hub handshake acknowledgment.
+// When status == HandshakeOK, byte[1] advertises supported capabilities (backward-compatible).
 func WriteHandshakeReply(w io.Writer, status byte) error {
 	var resp [2]byte
 	if status == HandshakeOK {
 		resp[0] = 0x00
-		resp[1] = 0x00
+		resp[1] = HandshakeCapFastOpen
 	} else {
 		resp[0] = 0x01
 		resp[1] = status
@@ -145,22 +150,28 @@ func WriteHandshakeReply(w io.Writer, status byte) error {
 
 // ReadHandshakeReply reads the hub handshake acknowledgment.
 func ReadHandshakeReply(r io.Reader) error {
+	_, err := ReadHandshakeReplyCaps(r)
+	return err
+}
+
+// ReadHandshakeReplyCaps reads the hub handshake acknowledgment and returns advertised capability bits.
+func ReadHandshakeReplyCaps(r io.Reader) (byte, error) {
 	var resp [2]byte
 	if _, err := io.ReadFull(r, resp[:]); err != nil {
-		return fmt.Errorf("read handshake reply: %w", err)
+		return 0, fmt.Errorf("read handshake reply: %w", err)
 	}
 	if resp[0] == 0x00 {
-		return nil
+		return resp[1], nil
 	}
 	switch resp[1] {
 	case HandshakeErrAuth:
-		return errors.New("hub rejected handshake: invalid token")
+		return 0, errors.New("hub rejected handshake: invalid token")
 	case HandshakeErrSkew:
-		return errors.New("hub rejected handshake: server clocks out of sync (>120s)")
+		return 0, errors.New("hub rejected handshake: server clocks out of sync (>120s)")
 	case HandshakeErrDeny:
-		return errors.New("hub rejected handshake: node_id not in allowed_nodes")
+		return 0, errors.New("hub rejected handshake: node_id not in allowed_nodes")
 	default:
-		return fmt.Errorf("hub rejected handshake: code 0x%02x", resp[1])
+		return 0, fmt.Errorf("hub rejected handshake: code 0x%02x", resp[1])
 	}
 }
 
@@ -248,8 +259,15 @@ type closeWriter interface {
 	CloseWrite() error
 }
 
-// ProxyBidirectional copies bytes between a and b concurrently with pooled 32KB buffers,
-// half-close propagation, bounded drain timeout, and optional atomic traffic counters.
+// RawTCPUnwrapper can be implemented by thin connection wrappers (e.g. peekConn)
+// so ProxyBidirectional can hand raw *net.TCPConn directly to Linux kernel splice(2).
+type RawTCPUnwrapper interface {
+	RawTCPConn() *net.TCPConn
+	DrainReadBuffer() []byte
+}
+
+// ProxyBidirectional copies bytes between a and b concurrently with zero-copy Linux splice(2)
+// when both endpoints are raw TCP sockets, or pooled 64KB buffers otherwise.
 // tx counts bytes written from a -> b; rx counts bytes written from b -> a.
 func ProxyBidirectional(a, b net.Conn, tx, rx *atomic.Int64) {
 	var wg sync.WaitGroup
@@ -257,16 +275,55 @@ func ProxyBidirectional(a, b net.Conn, tx, rx *atomic.Int64) {
 
 	copyDir := func(dst, src net.Conn, counter *atomic.Int64) {
 		defer wg.Done()
-		bufPtr := bufPool.Get().(*[]byte)
-		defer bufPool.Put(bufPtr)
 
-		n, err := io.CopyBuffer(dst, src, *bufPtr)
+		var n int64
+		var err error
+
+		// Unwrap raw TCP connections (e.g. raw-direct) so Go's net.TCPConn.ReadFrom uses Linux splice(2)
+		dstTCP, _ := dst.(*net.TCPConn)
+		if dstTCP == nil {
+			if u, ok := dst.(RawTCPUnwrapper); ok {
+				dstTCP = u.RawTCPConn()
+			}
+		}
+		srcTCP, _ := src.(*net.TCPConn)
+		var srcPending []byte
+		if srcTCP == nil {
+			if u, ok := src.(RawTCPUnwrapper); ok {
+				if raw := u.RawTCPConn(); raw != nil {
+					srcTCP = raw
+					srcPending = u.DrainReadBuffer()
+				}
+			}
+		}
+
+		if dstTCP != nil && srcTCP != nil {
+			if len(srcPending) > 0 {
+				wn, werr := dstTCP.Write(srcPending)
+				n += int64(wn)
+				if werr != nil {
+					err = werr
+				}
+			}
+			if err == nil {
+				cn, cerr := io.Copy(dstTCP, srcTCP)
+				n += cn
+				err = cerr
+			}
+		} else {
+			bufPtr := bufPool.Get().(*[]byte)
+			n, err = io.CopyBuffer(dst, src, *bufPtr)
+			bufPool.Put(bufPtr)
+		}
+
 		if counter != nil && n > 0 {
 			counter.Add(n)
 		}
 
 		if cw, ok := dst.(closeWriter); ok {
 			_ = cw.CloseWrite()
+		} else if dstTCP != nil {
+			_ = dstTCP.CloseWrite()
 		} else if err != nil && !errors.Is(err, io.EOF) {
 			// Abnormal disconnect: tear down peer immediately to prevent zombie stream buildup.
 			_ = dst.Close()

@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/farazghri-cloud/tunnelplus/internal/config"
@@ -32,31 +34,43 @@ type BenchmarkResult struct {
 
 func transportTag(tr string) string {
 	switch tr {
+	case config.TransportUTLSWSSDirect:
+		return "⚡ 1-to-1 Chrome uTLS + WS (Zero-HoL, Best Anti-DPI)"
+	case config.TransportUTLSDirect:
+		return "⚡ 1-to-1 Chrome uTLS 1.3 (Zero-HoL, Fast)"
+	case config.TransportRawDirect:
+		return "🚀 1-to-1 Zero-Copy Splice (Max Speed / Min Ping)"
+	case config.TransportTCPDirect:
+		return "⚡ 1-to-1 AES-256-GCM TCP (Zero-HoL)"
 	case config.TransportUTLSWSS:
-		return "Chrome uTLS + WS + Smux"
+		return "Mux: Chrome uTLS + WS + Smux"
 	case config.TransportUTLSTLS:
-		return "Chrome uTLS + TLS + Smux"
+		return "Mux: Chrome uTLS + TLS + Smux"
 	case config.TransportH2:
-		return "HTTP/2 gRPC + Chrome uTLS"
+		return "Mux: HTTP/2 gRPC + Chrome uTLS"
 	case config.TransportKCP:
-		return "UDP KCP + FEC + AES-256"
+		return "UDP: KCP + FEC + AES-256"
 	case config.TransportQUIC:
-		return "UDP QUIC / HTTP3"
+		return "UDP: QUIC / HTTP3 (0-RTT)"
 	case config.TransportWSS:
-		return "TLS 1.3 + WS + Yamux"
+		return "Mux: TLS 1.3 + WS + Yamux"
 	case config.TransportTLS:
-		return "TLS 1.3 + Yamux"
+		return "Mux: TLS 1.3 + Yamux"
 	case config.TransportTCP:
-		return "AES-256-GCM Raw TCP"
+		return "Mux: AES-256-GCM Raw TCP"
 	default:
 		return tr
 	}
 }
 
-// RunBenchmark tests all 8 supported transports between the Iran Hub and a Foreign Node,
-// measuring real handshake, RTT latency (3x ping), and 1 MiB encrypted stream throughput.
+// RunBenchmark tests all 12 supported transports between the Iran Hub and a Foreign Node,
+// measuring real handshake, RTT latency (3x ping), and 4-stream parallel throughput (1 MiB total).
 func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]BenchmarkResult, bool) {
 	allTransports := []string{
+		config.TransportUTLSWSSDirect,
+		config.TransportUTLSDirect,
+		config.TransportRawDirect,
+		config.TransportTCPDirect,
 		config.TransportUTLSWSS,
 		config.TransportUTLSTLS,
 		config.TransportH2,
@@ -200,7 +214,6 @@ func measurePing(ctx context.Context, sess transport.MuxSession) (float64, error
 	pCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
-	start := time.Now()
 	st, err := sess.OpenStream(pCtx)
 	if err != nil {
 		return 0, err
@@ -208,6 +221,7 @@ func measurePing(ctx context.Context, sess transport.MuxSession) (float64, error
 	defer st.Close()
 	_ = st.SetDeadline(time.Now().Add(4 * time.Second))
 
+	start := time.Now()
 	if err := protocol.WriteStreamHeader(st, protocol.StreamTypePing, ""); err != nil {
 		return 0, err
 	}
@@ -223,34 +237,81 @@ func measurePing(ctx context.Context, sess transport.MuxSession) (float64, error
 	return float64(time.Since(start).Microseconds()) / 1000.0, nil
 }
 
+// measureThroughput measures realistic multi-stream aggregate speed using 4 parallel streams
+// (total numBytes) so zero-HoL 1-to-1 transports accurately reflect their multi-flow advantage.
 func measureThroughput(ctx context.Context, sess transport.MuxSession, numBytes int) (float64, error) {
-	bCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	const streams = 4
+	perStream := numBytes / streams
+	if perStream < 64*1024 {
+		perStream = 64 * 1024
+	}
+
+	bCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	st, err := sess.OpenStream(bCtx)
-	if err != nil {
-		return 0, err
+	// Open all 4 streams first so dial setup doesn't skew steady-state transfer measurement
+	conns := make([]net.Conn, 0, streams)
+	for i := 0; i < streams; i++ {
+		st, err := sess.OpenStream(bCtx)
+		if err != nil {
+			for _, c := range conns {
+				_ = c.Close()
+			}
+			return 0, err
+		}
+		_ = st.SetDeadline(time.Now().Add(10 * time.Second))
+		conns = append(conns, st)
 	}
-	defer st.Close()
-	_ = st.SetDeadline(time.Now().Add(8 * time.Second))
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+
+	var totalGot atomic.Int64
+	var firstErr error
+	var errMu sync.Mutex
+	var wg sync.WaitGroup
 
 	start := time.Now()
-	if err := protocol.WriteStreamHeader(st, protocol.StreamTypeBench, strconv.Itoa(numBytes)); err != nil {
-		return 0, err
+	sizeArg := strconv.Itoa(perStream)
+	for _, st := range conns {
+		wg.Add(1)
+		go func(c net.Conn) {
+			defer wg.Done()
+			if err := protocol.WriteStreamHeader(c, protocol.StreamTypeBench, sizeArg); err != nil {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+				return
+			}
+			got, err := io.Copy(io.Discard, io.LimitReader(c, int64(perStream)))
+			totalGot.Add(got)
+			if err != nil || got < int64(perStream) {
+				errMu.Lock()
+				if firstErr == nil {
+					if err != nil {
+						firstErr = err
+					} else {
+						firstErr = fmt.Errorf("short benchmark read: %d/%d", got, perStream)
+					}
+				}
+				errMu.Unlock()
+			}
+		}(st)
 	}
+	wg.Wait()
 
-	got, err := io.Copy(io.Discard, io.LimitReader(st, int64(numBytes)))
-	if err != nil {
-		return 0, err
-	}
-	if got < int64(numBytes) {
-		return 0, fmt.Errorf("short benchmark read: %d/%d", got, numBytes)
+	if firstErr != nil {
+		return 0, firstErr
 	}
 	elapsed := time.Since(start).Seconds()
 	if elapsed <= 0 {
 		elapsed = 0.001
 	}
-	return float64(got*8) / elapsed / 1e6, nil
+	return float64(totalGot.Load()*8) / elapsed / 1e6, nil
 }
 
 func markRecommended(results []BenchmarkResult) {
@@ -261,23 +322,31 @@ func markRecommended(results []BenchmarkResult) {
 		if !r.OK {
 			continue
 		}
-		// Composite score: higher speed & lower RTT win; anti-DPI preference for Chrome uTLS / H2 / WSS / KCP
-		rttFactor := 1000.0 / (r.RTTMs + 20.0)
-		speedFactor := math.Min(r.SpeedMbps, 300.0) * 0.55
+		// Composite score: real multi-stream speed + low RTT + anti-DPI/Zero-HoL preference
+		rttFactor := 1200.0 / (r.RTTMs + 20.0)
+		speedFactor := math.Min(r.SpeedMbps, 400.0) * 0.65
 		bonus := 0.0
 		switch r.Transport {
+		case config.TransportUTLSWSSDirect:
+			bonus = 11.0 // Zero-HoL 1-to-1 Chrome uTLS + WS (best DPI + per-flow speed)
+		case config.TransportUTLSDirect:
+			bonus = 10.5 // Zero-HoL 1-to-1 Chrome uTLS 1.3 (zero WS overhead)
+		case config.TransportRawDirect:
+			bonus = 10.0 // Zero-Copy Linux splice(2) max raw speed
+		case config.TransportTCPDirect:
+			bonus = 9.0 // Zero-HoL 1-to-1 AES-256-GCM
 		case config.TransportUTLSWSS:
-			bonus = 8.0 // Chrome JA3/JA4 + WebSocket + Smux v2
+			bonus = 7.0
 		case config.TransportH2:
-			bonus = 7.0 // Native HTTP/2 gRPC + Chrome uTLS
+			bonus = 6.5
 		case config.TransportUTLSTLS:
-			bonus = 6.5 // Chrome JA3/JA4 + TLS 1.3 + Smux v2
+			bonus = 6.0
 		case config.TransportKCP:
-			bonus = 6.0 // UDP KCP + FEC anti-loss
-		case config.TransportWSS:
 			bonus = 5.5
+		case config.TransportWSS:
+			bonus = 5.0
 		case config.TransportQUIC:
-			bonus = 4.0
+			bonus = 4.5
 		case config.TransportTLS:
 			bonus = 3.0
 		}

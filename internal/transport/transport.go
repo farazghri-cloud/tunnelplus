@@ -17,7 +17,7 @@ import (
 	"github.com/hashicorp/yamux"
 )
 
-// MuxSession abstracts a multiplexed encrypted transport session (Yamux over TLS/WSS or QUIC).
+// MuxSession abstracts a multiplexed or 1-to-1 pooled encrypted transport session.
 type MuxSession interface {
 	OpenStream(ctx context.Context) (net.Conn, error)
 	AcceptStream(ctx context.Context) (net.Conn, error)
@@ -26,6 +26,16 @@ type MuxSession interface {
 	Close() error
 	RemoteAddr() net.Addr
 }
+
+// FastOpenSession is optionally implemented by sessions whose remote peer supports
+// 0-RTT optimistic TCP stream opening (StreamTypeTCPFast, saving 1 full RTT per connection).
+type FastOpenSession interface {
+	SupportsFastOpen() bool
+}
+
+// wsWriteBufPool is shared across WebSocket upgraders and dialers to eliminate per-connection
+// write buffer allocations under high concurrency.
+var wsWriteBufPool = &sync.Pool{}
 
 // AcceptedSession is delivered to the Hub when a Foreign Node completes authentication.
 type AcceptedSession struct {
@@ -65,6 +75,8 @@ func NewServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSess
 		return newQUICServer(cfg, cert, allow, onSession)
 	case config.TransportTCP:
 		return newTCPAEADServer(cfg, allow, onSession)
+	case config.TransportUTLSWSSDirect, config.TransportUTLSDirect, config.TransportTCPDirect, config.TransportRawDirect:
+		return newDirectPoolServer(cfg, cert, allow, onSession)
 	default:
 		return nil, fmt.Errorf("unsupported transport: %s", cfg.Transport)
 	}
@@ -89,6 +101,8 @@ func Dial(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSession,
 		return dialQUIC(ctx, cfg, poolSlot)
 	case config.TransportTCP:
 		return dialTCPAEAD(ctx, cfg, poolSlot)
+	case config.TransportUTLSWSSDirect, config.TransportUTLSDirect, config.TransportTCPDirect, config.TransportRawDirect:
+		return dialDirectPool(ctx, cfg, poolSlot)
 	default:
 		return nil, fmt.Errorf("unsupported transport: %s", cfg.Transport)
 	}
@@ -116,8 +130,11 @@ func defaultYamuxConfig() *yamux.Config {
 
 // yamuxSession wraps *yamux.Session to satisfy MuxSession.
 type yamuxSession struct {
-	sess *yamux.Session
+	sess     *yamux.Session
+	fastOpen bool
 }
+
+func (y *yamuxSession) SupportsFastOpen() bool { return y.fastOpen }
 
 func (y *yamuxSession) OpenStream(_ context.Context) (net.Conn, error) {
 	return y.sess.OpenStream()
@@ -224,6 +241,41 @@ func newPeekConn(c net.Conn) *peekConn {
 
 func (p *peekConn) Read(b []byte) (int, error) {
 	return p.br.Read(b)
+}
+
+func (p *peekConn) RawTCPConn() *net.TCPConn {
+	tc, _ := p.Conn.(*net.TCPConn)
+	return tc
+}
+
+func (p *peekConn) DrainReadBuffer() []byte {
+	n := p.br.Buffered()
+	if n <= 0 {
+		return nil
+	}
+	buf := make([]byte, n)
+	_, _ = io.ReadFull(p.br, buf)
+	return buf
+}
+
+type tunedTCPListener struct {
+	net.Listener
+}
+
+func listenTunedTCP(addr string) (net.Listener, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return &tunedTCPListener{Listener: ln}, nil
+}
+
+func (l *tunedTCPListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		tuneTCPConn(c)
+	}
+	return c, err
 }
 
 func tuneTCPConn(c net.Conn) {

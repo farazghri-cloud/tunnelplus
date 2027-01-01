@@ -74,6 +74,7 @@ func dialUTLSWSS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 		HandshakeTimeout: 12 * time.Second,
 		ReadBufferSize:   64 * 1024,
 		WriteBufferSize:  64 * 1024,
+		WriteBufferPool:  wsWriteBufPool,
 	}
 
 	headers := http.Header{}
@@ -94,7 +95,8 @@ func dialUTLSWSS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 		_ = conn.Close()
 		return nil, fmt.Errorf("utls-wss handshake write: %w", err)
 	}
-	if err := protocol.ReadHandshakeReply(conn); err != nil {
+	caps, err := protocol.ReadHandshakeReplyCaps(conn)
+	if err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
@@ -105,7 +107,7 @@ func dialUTLSWSS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 		_ = conn.Close()
 		return nil, fmt.Errorf("utls-wss smux client: %w", err)
 	}
-	return &smuxSession{sess: sm}, nil
+	return &smuxSession{sess: sm, fastOpen: caps&protocol.HandshakeCapFastOpen != 0}, nil
 }
 
 // dialUTLSTLS connects over Chrome-fingerprinted TLS 1.3 + Smux v2 (zero WebSocket overhead).
@@ -120,7 +122,8 @@ func dialUTLSTLS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 		_ = uConn.Close()
 		return nil, fmt.Errorf("utls-tls handshake write: %w", err)
 	}
-	if err := protocol.ReadHandshakeReply(uConn); err != nil {
+	caps, err := protocol.ReadHandshakeReplyCaps(uConn)
+	if err != nil {
 		_ = uConn.Close()
 		return nil, err
 	}
@@ -131,5 +134,5 @@ func dialUTLSTLS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 		_ = uConn.Close()
 		return nil, fmt.Errorf("utls-tls smux client: %w", err)
 	}
-	return &smuxSession{sess: sm}, nil
+	return &smuxSession{sess: sm, fastOpen: caps&protocol.HandshakeCapFastOpen != 0}, nil
 }

@@ -420,7 +420,8 @@ func (n *Node) serveSession(ctx context.Context, sess transport.MuxSession) erro
 }
 
 func (n *Node) handleStream(ctx context.Context, stream net.Conn) {
-	_ = stream.SetDeadline(time.Now().Add(10 * time.Second))
+	// 45s accommodates pre-warmed standby connections (max idle 15s) while preventing leaked streams.
+	_ = stream.SetDeadline(time.Now().Add(45 * time.Second))
 	streamType, targetAddr, err := protocol.ReadStreamHeader(stream)
 	if err != nil {
 		_ = stream.Close()
@@ -439,7 +440,10 @@ func (n *Node) handleStream(ctx context.Context, stream net.Conn) {
 		n.handleBenchStream(stream, targetAddr)
 
 	case protocol.StreamTypeTCP:
-		n.handleTCPStream(ctx, stream, targetAddr)
+		n.handleTCPStream(ctx, stream, targetAddr, false)
+
+	case protocol.StreamTypeTCPFast:
+		n.handleTCPStream(ctx, stream, targetAddr, true)
 
 	case protocol.StreamTypeUDP:
 		n.handleUDPStream(ctx, stream, targetAddr)
@@ -481,11 +485,13 @@ func (n *Node) handleBenchStream(stream net.Conn, sizeStr string) {
 	}
 }
 
-func (n *Node) handleTCPStream(ctx context.Context, stream net.Conn, targetAddr string) {
+func (n *Node) handleTCPStream(ctx context.Context, stream net.Conn, targetAddr string, fastOpen bool) {
 	dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}
 	targetConn, err := dialer.DialContext(ctx, "tcp", targetAddr)
 	if err != nil {
-		_ = protocol.WriteStreamReply(stream, protocol.StreamReplyFail)
+		if !fastOpen {
+			_ = protocol.WriteStreamReply(stream, protocol.StreamReplyFail)
+		}
 		_ = stream.Close()
 		return
 	}
@@ -493,12 +499,16 @@ func (n *Node) handleTCPStream(ctx context.Context, stream net.Conn, targetAddr 
 		_ = tc.SetNoDelay(true)
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(15 * time.Second)
+		_ = tc.SetReadBuffer(256 * 1024)
+		_ = tc.SetWriteBuffer(256 * 1024)
 	}
 
-	if err := protocol.WriteStreamReply(stream, protocol.StreamReplyOK); err != nil {
-		_ = targetConn.Close()
-		_ = stream.Close()
-		return
+	if !fastOpen {
+		if err := protocol.WriteStreamReply(stream, protocol.StreamReplyOK); err != nil {
+			_ = targetConn.Close()
+			_ = stream.Close()
+			return
+		}
 	}
 	_ = stream.SetDeadline(time.Time{})
 

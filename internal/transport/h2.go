@@ -28,7 +28,7 @@ type h2Server struct {
 }
 
 func newH2Server(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSession SessionHandler) (*h2Server, error) {
-	rawLn, err := net.Listen("tcp", cfg.Listen)
+	rawLn, err := listenTunedTCP(cfg.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("h2 listen %s: %w", cfg.Listen, err)
 	}
@@ -220,7 +220,8 @@ func dialH2(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessio
 		_ = conn.Close()
 		return nil, fmt.Errorf("h2 handshake write: %w", err)
 	}
-	if err := protocol.ReadHandshakeReply(conn); err != nil {
+	caps, err := protocol.ReadHandshakeReplyCaps(conn)
+	if err != nil {
 		hsTimer.Stop()
 		_ = conn.Close()
 		return nil, err
@@ -232,7 +233,7 @@ func dialH2(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessio
 		_ = conn.Close()
 		return nil, fmt.Errorf("h2 smux client: %w", err)
 	}
-	return &smuxSession{sess: sm}, nil
+	return &smuxSession{sess: sm, fastOpen: caps&protocol.HandshakeCapFastOpen != 0}, nil
 }
 
 type h2ServerConn struct {

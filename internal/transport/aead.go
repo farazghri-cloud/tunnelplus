@@ -27,17 +27,20 @@ const (
 	aeadNonceSize = 12
 )
 
-// aeadConn wraps a raw TCP net.Conn with per-session AES-256-GCM encryption
+// aeadConn wraps a raw TCP net.Conn with zero-allocation per-session AES-256-GCM encryption
 // (zero TLS/SNI fingerprint, hardware AES-NI accelerated, indistinguishable random stream).
 type aeadConn struct {
 	net.Conn
-	rAEAD   cipher.AEAD
-	wAEAD   cipher.AEAD
-	rSeq    uint64
-	wSeq    uint64
-	rMu     sync.Mutex
-	wMu     sync.Mutex
-	readBuf []byte
+	rAEAD     cipher.AEAD
+	wAEAD     cipher.AEAD
+	rSeq      uint64
+	wSeq      uint64
+	rMu       sync.Mutex
+	wMu       sync.Mutex
+	wFrameBuf []byte
+	rFrameBuf []byte
+	rPlainBuf []byte
+	readBuf   []byte
 }
 
 func newAEADConn(raw net.Conn, token string, isServer bool) (*aeadConn, error) {
@@ -96,9 +99,12 @@ func newAEADConn(raw net.Conn, token string, isServer bool) (*aeadConn, error) {
 	}
 
 	return &aeadConn{
-		Conn:  raw,
-		rAEAD: rAEAD,
-		wAEAD: wAEAD,
+		Conn:      raw,
+		rAEAD:     rAEAD,
+		wAEAD:     wAEAD,
+		wFrameBuf: make([]byte, 2+aeadMaxChunk+wAEAD.Overhead()),
+		rFrameBuf: make([]byte, aeadMaxChunk+rAEAD.Overhead()),
+		rPlainBuf: make([]byte, 0, aeadMaxChunk),
 	}, nil
 }
 
@@ -110,10 +116,10 @@ func deriveAEADKey(token, label string, clientSalt, serverSalt []byte) []byte {
 	return mac.Sum(nil)
 }
 
-func makeNonce(seq uint64) []byte {
+func makeNonce(seq uint64) [aeadNonceSize]byte {
 	var nonce [aeadNonceSize]byte
 	binary.BigEndian.PutUint64(nonce[4:], seq)
-	return nonce[:]
+	return nonce
 }
 
 func (c *aeadConn) Write(p []byte) (int, error) {
@@ -129,12 +135,10 @@ func (c *aeadConn) Write(p []byte) (int, error) {
 		nonce := makeNonce(c.wSeq)
 		c.wSeq++
 
-		ct := c.wAEAD.Seal(nil, nonce, chunk, nil)
-		frame := make([]byte, 2+len(ct))
-		binary.BigEndian.PutUint16(frame[0:2], uint16(len(ct)))
-		copy(frame[2:], ct)
+		ct := c.wAEAD.Seal(c.wFrameBuf[2:2], nonce[:], chunk, nil)
+		binary.BigEndian.PutUint16(c.wFrameBuf[0:2], uint16(len(ct)))
 
-		if _, err := c.Conn.Write(frame); err != nil {
+		if _, err := c.Conn.Write(c.wFrameBuf[:2+len(ct)]); err != nil {
 			return total, err
 		}
 		total += len(chunk)
@@ -162,7 +166,7 @@ func (c *aeadConn) Read(p []byte) (int, error) {
 		return 0, fmt.Errorf("aead invalid frame length %d", ctLen)
 	}
 
-	ct := make([]byte, ctLen)
+	ct := c.rFrameBuf[:ctLen]
 	if _, err := io.ReadFull(c.Conn, ct); err != nil {
 		return 0, err
 	}
@@ -170,14 +174,15 @@ func (c *aeadConn) Read(p []byte) (int, error) {
 	nonce := makeNonce(c.rSeq)
 	c.rSeq++
 
-	pt, err := c.rAEAD.Open(nil, nonce, ct, nil)
+	pt, err := c.rAEAD.Open(c.rPlainBuf[:0], nonce[:], ct, nil)
 	if err != nil {
 		return 0, fmt.Errorf("aead decrypt failed: %w", err)
 	}
+	c.rPlainBuf = pt
 
 	n := copy(p, pt)
 	if n < len(pt) {
-		c.readBuf = append(c.readBuf[:0], pt[n:]...)
+		c.readBuf = pt[n:]
 	}
 	return n, nil
 }
@@ -190,7 +195,7 @@ type tcpAEADServer struct {
 }
 
 func newTCPAEADServer(cfg *config.Config, allow AllowFunc, onSession SessionHandler) (*tcpAEADServer, error) {
-	rawLn, err := net.Listen("tcp", cfg.Listen)
+	rawLn, err := listenTunedTCP(cfg.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("tcp-mux listen %s: %w", cfg.Listen, err)
 	}
@@ -290,7 +295,8 @@ func dialTCPAEAD(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 		_ = encConn.Close()
 		return nil, fmt.Errorf("tcp-mux handshake write: %w", err)
 	}
-	if err := protocol.ReadHandshakeReply(encConn); err != nil {
+	caps, err := protocol.ReadHandshakeReplyCaps(encConn)
+	if err != nil {
 		_ = encConn.Close()
 		return nil, err
 	}
@@ -301,5 +307,5 @@ func dialTCPAEAD(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 		_ = encConn.Close()
 		return nil, fmt.Errorf("tcp-mux yamux client: %w", err)
 	}
-	return &yamuxSession{sess: ym}, nil
+	return &yamuxSession{sess: ym, fastOpen: caps&protocol.HandshakeCapFastOpen != 0}, nil
 }

@@ -799,6 +799,13 @@ func (h *Hub) getRouteRRCounter(key string) *atomic.Uint64 {
 	return c
 }
 
+func sessionSupportsFastOpen(sess transport.MuxSession) bool {
+	if fo, ok := sess.(transport.FastOpenSession); ok {
+		return fo.SupportsFastOpen()
+	}
+	return false
+}
+
 func (h *Hub) openStreamForMapping(ctx context.Context, m *config.PortMapping, streamType byte) (*nodeEntry, *pooledSession, net.Conn, error) {
 	candidates := h.selectCandidateNodes(m)
 	if len(candidates) == 0 {
@@ -829,8 +836,16 @@ func (h *Hub) openStreamForMapping(ctx context.Context, m *config.PortMapping, s
 				continue
 			}
 
+			// 0-RTT Fast Open: on single-node TCP routes with v2.3+ peers, skip the extra
+			// StreamReplyOK round-trip so user data rides immediately behind the 17-byte header!
+			useFastOpen := streamType == protocol.StreamTypeTCP && len(candidates) == 1 && sessionSupportsFastOpen(ps.sess)
+			hdrType := streamType
+			if useFastOpen {
+				hdrType = protocol.StreamTypeTCPFast
+			}
+
 			_ = st.SetDeadline(time.Now().Add(replyTimeout))
-			if err := protocol.WriteStreamHeader(st, streamType, m.TargetAddr); err != nil {
+			if err := protocol.WriteStreamHeader(st, hdrType, m.TargetAddr); err != nil {
 				lastErr = err
 				_ = st.Close()
 				if ps.sess.IsClosed() {
@@ -838,12 +853,14 @@ func (h *Hub) openStreamForMapping(ctx context.Context, m *config.PortMapping, s
 				}
 				continue
 			}
-			if err := protocol.ReadStreamReply(st); err != nil {
-				lastErr = err
-				_ = st.Close()
-				// Never tear down a live multiplexed session carrying other users on one slow stream!
-				// Move immediately to the next failover candidate if any.
-				break
+			if !useFastOpen {
+				if err := protocol.ReadStreamReply(st); err != nil {
+					lastErr = err
+					_ = st.Close()
+					// Never tear down a live multiplexed session carrying other users on one slow stream!
+					// Move immediately to the next failover candidate if any.
+					break
+				}
 			}
 			_ = st.SetDeadline(time.Time{})
 			return entry, ps, st, nil
@@ -873,6 +890,8 @@ func (h *Hub) handleTCPClient(ctx context.Context, clientConn net.Conn, m *confi
 		_ = tc.SetNoDelay(true)
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(15 * time.Second)
+		_ = tc.SetReadBuffer(256 * 1024)
+		_ = tc.SetWriteBuffer(256 * 1024)
 	}
 
 	entry, ps, stream, err := h.openStreamForMapping(ctx, m, protocol.StreamTypeTCP)

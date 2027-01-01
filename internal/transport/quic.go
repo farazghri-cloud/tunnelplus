@@ -19,11 +19,12 @@ func defaultQUICConfig() *quic.Config {
 	return &quic.Config{
 		KeepAlivePeriod:                15 * time.Second,
 		MaxIdleTimeout:                 45 * time.Second,
-		MaxIncomingStreams:             4096,
-		InitialStreamReceiveWindow:     2 * 1024 * 1024,
-		MaxStreamReceiveWindow:         16 * 1024 * 1024,
-		InitialConnectionReceiveWindow: 4 * 1024 * 1024,
-		MaxConnectionReceiveWindow:     32 * 1024 * 1024,
+		MaxIncomingStreams:             8192,
+		InitialStreamReceiveWindow:     4 * 1024 * 1024,
+		MaxStreamReceiveWindow:         32 * 1024 * 1024,
+		InitialConnectionReceiveWindow: 8 * 1024 * 1024,
+		MaxConnectionReceiveWindow:     64 * 1024 * 1024,
+		Allow0RTT:                      true,
 	}
 }
 
@@ -31,19 +32,33 @@ type quicServer struct {
 	cfg       *config.Config
 	allow     AllowFunc
 	onSession SessionHandler
+	udpConn   *net.UDPConn
 	ln        *quic.Listener
 }
 
 func newQUICServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSession SessionHandler) (*quicServer, error) {
-	tlsCfg := tpcrypto.BuildHubTLSConfig(cert, []string{"h3"})
-	ln, err := quic.ListenAddr(cfg.Listen, tlsCfg, defaultQUICConfig())
+	udpAddr, err := net.ResolveUDPAddr("udp", cfg.Listen)
 	if err != nil {
+		return nil, fmt.Errorf("quic resolve %s: %w", cfg.Listen, err)
+	}
+	udpConn, err := net.ListenUDP("udp", udpAddr)
+	if err != nil {
+		return nil, fmt.Errorf("quic listen %s: %w", cfg.Listen, err)
+	}
+	_ = udpConn.SetReadBuffer(8 * 1024 * 1024)
+	_ = udpConn.SetWriteBuffer(8 * 1024 * 1024)
+
+	tlsCfg := tpcrypto.BuildHubTLSConfig(cert, []string{"h3"})
+	ln, err := quic.Listen(udpConn, tlsCfg, defaultQUICConfig())
+	if err != nil {
+		_ = udpConn.Close()
 		return nil, fmt.Errorf("quic listen %s: %w", cfg.Listen, err)
 	}
 	return &quicServer{
 		cfg:       cfg,
 		allow:     allow,
 		onSession: onSession,
+		udpConn:   udpConn,
 		ln:        ln,
 	}, nil
 }
@@ -72,7 +87,11 @@ func (s *quicServer) Serve(ctx context.Context) error {
 }
 
 func (s *quicServer) Close() error {
-	return s.ln.Close()
+	err := s.ln.Close()
+	if s.udpConn != nil {
+		_ = s.udpConn.Close()
+	}
+	return err
 }
 
 func (s *quicServer) handleConn(ctx context.Context, conn quic.Connection) {
@@ -136,20 +155,24 @@ func dialQUIC(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSess
 		_ = conn.CloseWithError(2, "handshake write failed")
 		return nil, fmt.Errorf("quic handshake write: %w", err)
 	}
-	if err := protocol.ReadHandshakeReply(stream); err != nil {
+	caps, err := protocol.ReadHandshakeReplyCaps(stream)
+	if err != nil {
 		_ = stream.Close()
 		_ = conn.CloseWithError(3, "handshake rejected")
 		return nil, err
 	}
 	_ = stream.Close()
 
-	return &quicMuxSession{conn: conn}, nil
+	return &quicMuxSession{conn: conn, fastOpen: caps&protocol.HandshakeCapFastOpen != 0}, nil
 }
 
 // quicMuxSession wraps a quic.Connection as a MuxSession.
 type quicMuxSession struct {
-	conn quic.Connection
+	conn     quic.Connection
+	fastOpen bool
 }
+
+func (q *quicMuxSession) SupportsFastOpen() bool { return q.fastOpen }
 
 func (q *quicMuxSession) OpenStream(ctx context.Context) (net.Conn, error) {
 	st, err := q.conn.OpenStreamSync(ctx)

@@ -29,7 +29,7 @@ type wssServer struct {
 }
 
 func newWSSServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSession SessionHandler, useSmux bool) (*wssServer, error) {
-	rawLn, err := net.Listen("tcp", cfg.Listen)
+	rawLn, err := listenTunedTCP(cfg.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("wss listen %s: %w", cfg.Listen, err)
 	}
@@ -43,8 +43,9 @@ func newWSSServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onS
 		useSmux:   useSmux,
 		ln:        tlsLn,
 		upgrader: websocket.Upgrader{
-			ReadBufferSize:  32 * 1024,
-			WriteBufferSize: 32 * 1024,
+			ReadBufferSize:  64 * 1024,
+			WriteBufferSize: 64 * 1024,
+			WriteBufferPool: wsWriteBufPool,
 			CheckOrigin:     func(_ *http.Request) bool { return true },
 		},
 	}
@@ -171,8 +172,9 @@ func dialWSS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessi
 		},
 		TLSClientConfig:  tlsCfg,
 		HandshakeTimeout: 12 * time.Second,
-		ReadBufferSize:   32 * 1024,
-		WriteBufferSize:  32 * 1024,
+		ReadBufferSize:   64 * 1024,
+		WriteBufferSize:  64 * 1024,
+		WriteBufferPool:  wsWriteBufPool,
 	}
 
 	headers := http.Header{}
@@ -193,7 +195,8 @@ func dialWSS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessi
 		_ = conn.Close()
 		return nil, fmt.Errorf("wss handshake write: %w", err)
 	}
-	if err := protocol.ReadHandshakeReply(conn); err != nil {
+	caps, err := protocol.ReadHandshakeReplyCaps(conn)
+	if err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
@@ -204,5 +207,5 @@ func dialWSS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessi
 		_ = conn.Close()
 		return nil, fmt.Errorf("wss yamux client: %w", err)
 	}
-	return &yamuxSession{sess: ym}, nil
+	return &yamuxSession{sess: ym, fastOpen: caps&protocol.HandshakeCapFastOpen != 0}, nil
 }

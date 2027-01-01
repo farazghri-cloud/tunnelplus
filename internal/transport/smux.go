@@ -22,8 +22,11 @@ func defaultSmuxConfig() *smux.Config {
 
 // smuxSession wraps *smux.Session to satisfy MuxSession.
 type smuxSession struct {
-	sess *smux.Session
+	sess     *smux.Session
+	fastOpen bool
 }
+
+func (s *smuxSession) SupportsFastOpen() bool { return s.fastOpen }
 
 func (s *smuxSession) OpenStream(_ context.Context) (net.Conn, error) {
 	return s.sess.OpenStream()

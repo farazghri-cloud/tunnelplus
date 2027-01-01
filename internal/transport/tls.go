@@ -26,7 +26,7 @@ type tlsServer struct {
 }
 
 func newTLSServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSession SessionHandler, useSmux bool) (*tlsServer, error) {
-	rawLn, err := net.Listen("tcp", cfg.Listen)
+	rawLn, err := listenTunedTCP(cfg.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("tls listen %s: %w", cfg.Listen, err)
 	}
@@ -164,7 +164,8 @@ func dialTLS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessi
 		_ = tlsConn.Close()
 		return nil, fmt.Errorf("tls handshake write: %w", err)
 	}
-	if err := protocol.ReadHandshakeReply(tlsConn); err != nil {
+	caps, err := protocol.ReadHandshakeReplyCaps(tlsConn)
+	if err != nil {
 		_ = tlsConn.Close()
 		return nil, err
 	}
@@ -175,5 +176,5 @@ func dialTLS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessi
 		_ = tlsConn.Close()
 		return nil, fmt.Errorf("tls yamux client: %w", err)
 	}
-	return &yamuxSession{sess: ym}, nil
+	return &yamuxSession{sess: ym, fastOpen: caps&protocol.HandshakeCapFastOpen != 0}, nil
 }

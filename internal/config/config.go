@@ -18,14 +18,18 @@ const (
 	ModeHub  = "hub"
 	ModeNode = "node"
 
-	TransportWSS     = "wss-mux"
-	TransportTLS     = "tls-mux"
-	TransportQUIC    = "quic"
-	TransportTCP     = "tcp-mux"
-	TransportUTLSWSS = "utls-wss"
-	TransportUTLSTLS = "utls-tls"
-	TransportH2      = "h2-mux"
-	TransportKCP     = "kcp-mux"
+	TransportWSS           = "wss-mux"
+	TransportTLS           = "tls-mux"
+	TransportQUIC          = "quic"
+	TransportTCP           = "tcp-mux"
+	TransportUTLSWSS       = "utls-wss"
+	TransportUTLSTLS       = "utls-tls"
+	TransportH2            = "h2-mux"
+	TransportKCP           = "kcp-mux"
+	TransportUTLSWSSDirect = "utls-wss-direct"
+	TransportUTLSDirect    = "utls-direct"
+	TransportTCPDirect     = "tcp-direct"
+	TransportRawDirect     = "raw-direct"
 
 	StrategyFailover   = "failover"
 	StrategyLeastRTT   = "least-rtt"
@@ -317,11 +321,23 @@ func (c *Config) ApplyDefaults() {
 	}
 }
 
-// IsValidTransport reports whether name is one of the 8 supported TunnelPlus transports.
+// IsValidTransport reports whether name is one of the 12 supported TunnelPlus transports.
 func IsValidTransport(name string) bool {
 	switch name {
 	case TransportWSS, TransportTLS, TransportQUIC, TransportTCP,
-		TransportUTLSWSS, TransportUTLSTLS, TransportH2, TransportKCP:
+		TransportUTLSWSS, TransportUTLSTLS, TransportH2, TransportKCP,
+		TransportUTLSWSSDirect, TransportUTLSDirect, TransportTCPDirect, TransportRawDirect:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsDirectPoolTransport reports whether name is a non-muxed 1-to-1 pre-warmed direct transport
+// (zero Head-of-Line blocking, independent per-stream BBR flow).
+func IsDirectPoolTransport(name string) bool {
+	switch name {
+	case TransportUTLSWSSDirect, TransportUTLSDirect, TransportTCPDirect, TransportRawDirect:
 		return true
 	default:
 		return false

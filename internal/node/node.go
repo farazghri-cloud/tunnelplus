@@ -2,11 +2,13 @@ package node
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"log"
 	"math/rand"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,10 +19,46 @@ import (
 	"github.com/farazghri-cloud/tunnelplus/internal/transport"
 )
 
-// Node runs on each Foreign Server and maintains a pool of reverse encrypted
-// multiplexed tunnels to the Iran Hub.
+// PanelSnapshot describes live metrics for the Foreign Node Web Dashboard.
+type PanelSnapshot struct {
+	Version       string `json:"version"`
+	Mode          string `json:"mode"`
+	NodeID        string `json:"node_id"`
+	Direction     string `json:"direction"` // "direct" or "reverse"
+	Listen        string `json:"listen,omitempty"`
+	HubAddr       string `json:"hub_addr,omitempty"`
+	Transport     string `json:"transport"`
+	WSPath        string `json:"ws_path,omitempty"`
+	SNI           string `json:"sni,omitempty"`
+	CertPin       string `json:"cert_pin,omitempty"`
+	PublicIP      string `json:"public_ip,omitempty"`
+	PanelListen   string `json:"panel_listen,omitempty"`
+	PairingCode   string `json:"pairing_code,omitempty"`
+	UptimeSec     int64  `json:"uptime_sec"`
+	ActivePool    int64  `json:"active_pool"`
+	ActiveStreams int64  `json:"active_streams"`
+	BytesTX       int64  `json:"bytes_tx"`
+	BytesRX       int64  `json:"bytes_rx"`
+}
+
+// Node runs on each Foreign Server in either Direct mode (accepting connections from Iran Hub)
+// or Reverse mode (dialing outbound to Iran Hub).
 type Node struct {
-	cfg           *config.Config
+	cfgMu      sync.RWMutex
+	cfg        *config.Config
+	configPath string
+	version    string
+	startedAt  time.Time
+
+	cert    tls.Certificate
+	certPin string
+
+	directMu     sync.Mutex
+	directCtx    context.Context
+	directSrv    transport.Server
+	directCancel context.CancelFunc
+	directDone   chan struct{}
+
 	activeConns   atomic.Int64
 	activeStreams atomic.Int64
 	bytesTX       atomic.Int64
@@ -29,28 +67,149 @@ type Node struct {
 
 // New creates a Foreign Node instance.
 func New(cfg *config.Config) (*Node, error) {
+	return NewWithMeta(cfg, "", "dev")
+}
+
+// NewWithMeta creates a Foreign Node instance with config path & version for Web Panel management.
+func NewWithMeta(cfg *config.Config, configPath, version string) (*Node, error) {
 	if cfg.Mode != config.ModeNode {
 		return nil, fmt.Errorf("expected node config, got mode %q", cfg.Mode)
 	}
-	return &Node{cfg: cfg}, nil
+	n := &Node{
+		cfg:        cfg,
+		configPath: configPath,
+		version:    version,
+		startedAt:  time.Now(),
+	}
+	if cfg.Listen != "" {
+		cert, pin, err := tpcrypto.EnsureHubCertificate(cfg.TLS)
+		if err != nil {
+			return nil, err
+		}
+		n.cert = cert
+		n.certPin = pin
+	}
+	return n, nil
 }
 
-// ActiveSessions returns how many pooled sessions are currently connected to the Hub.
+// ActiveSessions returns how many pooled sessions are currently connected.
 func (n *Node) ActiveSessions() int64 {
 	return n.activeConns.Load()
+}
+
+// ConfigSnapshot returns a shallow copy of the current node config.
+func (n *Node) ConfigSnapshot() config.Config {
+	n.cfgMu.RLock()
+	defer n.cfgMu.RUnlock()
+	return *n.cfg
+}
+
+// Token returns the current shared secret token.
+func (n *Node) Token() string {
+	n.cfgMu.RLock()
+	defer n.cfgMu.RUnlock()
+	return n.cfg.Token
+}
+
+// CertPin returns the SHA-256 fingerprint pin of this Foreign Node's TLS certificate.
+func (n *Node) CertPin() string {
+	return n.certPin
+}
+
+// PairingCode builds a single copy-pasteable TP2-... code for pairing with the Iran Web Panel.
+func (n *Node) PairingCode() (string, error) {
+	n.cfgMu.RLock()
+	cfg := *n.cfg
+	n.cfgMu.RUnlock()
+
+	if cfg.Listen == "" {
+		return "", fmt.Errorf("pairing code is only available in direct mode")
+	}
+	_, portStr, err := net.SplitHostPort(cfg.Listen)
+	if err != nil {
+		return "", err
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		return "", err
+	}
+
+	agentPort := 0
+	if cfg.Panel.Enabled && cfg.Panel.Listen != "" {
+		if _, apStr, err := net.SplitHostPort(cfg.Panel.Listen); err == nil {
+			agentPort, _ = strconv.Atoi(apStr)
+		}
+	}
+
+	host := cfg.Panel.PublicIP
+	if host == "" {
+		host = "FOREIGN_IP"
+	}
+
+	return protocol.EncodePairingCode(protocol.PairingPayload{
+		Version:   2,
+		NodeID:    cfg.NodeID,
+		Host:      host,
+		Port:      port,
+		AgentPort: agentPort,
+		Transport: cfg.Transport,
+		WSPath:    cfg.WSPath,
+		SNI:       cfg.TLS.SNI,
+		Token:     cfg.Token,
+		CertPin:   n.certPin,
+	})
+}
+
+// Snapshot returns live telemetry for the Foreign Node Web Panel.
+func (n *Node) Snapshot() PanelSnapshot {
+	n.cfgMu.RLock()
+	cfg := *n.cfg
+	n.cfgMu.RUnlock()
+
+	dir := "reverse"
+	if cfg.Listen != "" {
+		dir = "direct"
+	}
+	pairCode, _ := n.PairingCode()
+
+	return PanelSnapshot{
+		Version:       n.version,
+		Mode:          config.ModeNode,
+		NodeID:        cfg.NodeID,
+		Direction:     dir,
+		Listen:        cfg.Listen,
+		HubAddr:       cfg.HubAddr,
+		Transport:     cfg.Transport,
+		WSPath:        cfg.WSPath,
+		SNI:           cfg.TLS.SNI,
+		CertPin:       n.certPin,
+		PublicIP:      cfg.Panel.PublicIP,
+		PanelListen:   cfg.Panel.Listen,
+		PairingCode:   pairCode,
+		UptimeSec:     int64(time.Since(n.startedAt).Seconds()),
+		ActivePool:    n.activeConns.Load(),
+		ActiveStreams: n.activeStreams.Load(),
+		BytesTX:       n.bytesTX.Load(),
+		BytesRX:       n.bytesRX.Load(),
+	}
 }
 
 // Run starts the Foreign Node in either Direct mode (listening for Iran Hub connections)
 // or Reverse mode (spawning pool_size outbound workers to the Iran Hub).
 func (n *Node) Run(ctx context.Context) error {
-	if n.cfg.Listen != "" {
-		return n.runDirectServer(ctx)
+	n.cfgMu.RLock()
+	isDirect := n.cfg.Listen != ""
+	cfgCopy := *n.cfg
+	n.cfgMu.RUnlock()
+
+	if isDirect {
+		return n.runDirectLoop(ctx)
 	}
 	log.Printf("[node/%s] starting reverse mode (hub=%s, transport=%s, pool_size=%d)",
-		n.cfg.NodeID, n.cfg.HubAddr, n.cfg.Transport, n.cfg.PoolSize)
+		cfgCopy.NodeID, cfgCopy.HubAddr, cfgCopy.Transport, cfgCopy.PoolSize)
 
 	var wg sync.WaitGroup
-	for slot := 0; slot < n.cfg.PoolSize; slot++ {
+	for slot := 0; slot < cfgCopy.PoolSize; slot++ {
 		wg.Add(1)
 		go func(poolSlot uint16) {
 			defer wg.Done()
@@ -62,38 +221,143 @@ func (n *Node) Run(ctx context.Context) error {
 	return nil
 }
 
-func (n *Node) runDirectServer(ctx context.Context) error {
-	cert, pin, err := tpcrypto.EnsureHubCertificate(n.cfg.TLS)
-	if err != nil {
+func (n *Node) runDirectLoop(ctx context.Context) error {
+	n.directMu.Lock()
+	n.directCtx = ctx
+	n.directMu.Unlock()
+
+	n.cfgMu.RLock()
+	tr := n.cfg.Transport
+	sni := n.cfg.TLS.SNI
+	wsPath := n.cfg.WSPath
+	n.cfgMu.RUnlock()
+
+	if err := n.SwitchDirectTransport(tr, sni, wsPath, false); err != nil {
 		return err
 	}
 
-	srv, err := transport.NewServer(n.cfg, cert, nil, func(acc transport.AcceptedSession) {
+	<-ctx.Done()
+	n.stopDirectServerLocked()
+	return nil
+}
+
+// SwitchDirectTransport hot-switches the Foreign Node's Direct-Mode listener to a new transport
+// (used both for temporary Smart Benchmark probing and permanent 1-click Apply!).
+func (n *Node) SwitchDirectTransport(tr, sni, wsPath string, persist bool) error {
+	switch tr {
+	case config.TransportWSS, config.TransportTLS, config.TransportTCP, config.TransportQUIC:
+	default:
+		return fmt.Errorf("unsupported transport %q", tr)
+	}
+
+	n.directMu.Lock()
+	defer n.directMu.Unlock()
+
+	if n.directCtx == nil {
+		return fmt.Errorf("node is not running in direct mode")
+	}
+
+	// Stop existing listener cleanly and wait for port release
+	n.stopDirectServerInternal()
+
+	n.cfgMu.Lock()
+	probeCfg := *n.cfg
+	probeCfg.Transport = tr
+	if sni != "" {
+		probeCfg.TLS.SNI = sni
+	}
+	if wsPath != "" {
+		probeCfg.WSPath = wsPath
+	}
+	if persist {
+		n.cfg.Transport = probeCfg.Transport
+		n.cfg.TLS.SNI = probeCfg.TLS.SNI
+		n.cfg.WSPath = probeCfg.WSPath
+		if n.configPath != "" {
+			if err := config.Save(n.configPath, n.cfg); err != nil {
+				n.cfgMu.Unlock()
+				return fmt.Errorf("save node config: %w", err)
+			}
+		}
+	}
+	n.cfgMu.Unlock()
+
+	srvCtx, srvCancel := context.WithCancel(n.directCtx)
+	srv, err := transport.NewServer(&probeCfg, n.cert, nil, func(acc transport.AcceptedSession) {
 		active := n.activeConns.Add(1)
-		log.Printf("[node/%s] direct hub connected (slot=%d, remote=%s, active_pool=%d)",
-			n.cfg.NodeID, acc.Info.PoolSlot, acc.Session.RemoteAddr(), active)
+		log.Printf("[node/%s] direct hub connected (slot=%d, transport=%s, remote=%s, active_pool=%d)",
+			probeCfg.NodeID, acc.Info.PoolSlot, probeCfg.Transport, acc.Session.RemoteAddr(), active)
 		go func() {
-			serveErr := n.serveSession(ctx, acc.Session)
+			serveErr := n.serveSession(srvCtx, acc.Session)
 			_ = acc.Session.Close()
 			rem := n.activeConns.Add(-1)
-			if ctx.Err() == nil {
+			if srvCtx.Err() == nil {
 				log.Printf("[node/%s] direct hub slot=%d disconnected: %v (active_pool=%d)",
-					n.cfg.NodeID, acc.Info.PoolSlot, serveErr, rem)
+					probeCfg.NodeID, acc.Info.PoolSlot, serveErr, rem)
 			}
 		}()
 	})
 	if err != nil {
+		srvCancel()
 		return err
 	}
 
-	log.Printf("[node/%s] listening in DIRECT mode on %s (transport=%s, cert_pin=%s)",
-		n.cfg.NodeID, srv.Addr(), n.cfg.Transport, pin)
-	return srv.Serve(ctx)
+	done := make(chan struct{})
+	n.directSrv = srv
+	n.directCancel = srvCancel
+	n.directDone = done
+
+	go func() {
+		defer close(done)
+		_ = srv.Serve(srvCtx)
+	}()
+
+	log.Printf("[node/%s] listening in DIRECT mode on %s (transport=%s, persist=%v)",
+		probeCfg.NodeID, srv.Addr(), probeCfg.Transport, persist)
+	return nil
+}
+
+// RestoreConfiguredTransport switches the Direct-Mode listener back to the saved config transport.
+func (n *Node) RestoreConfiguredTransport() error {
+	n.cfgMu.RLock()
+	tr := n.cfg.Transport
+	sni := n.cfg.TLS.SNI
+	wsPath := n.cfg.WSPath
+	n.cfgMu.RUnlock()
+	return n.SwitchDirectTransport(tr, sni, wsPath, false)
+}
+
+func (n *Node) stopDirectServerLocked() {
+	n.directMu.Lock()
+	defer n.directMu.Unlock()
+	n.stopDirectServerInternal()
+}
+
+func (n *Node) stopDirectServerInternal() {
+	if n.directCancel != nil {
+		n.directCancel()
+		n.directCancel = nil
+	}
+	if n.directSrv != nil {
+		_ = n.directSrv.Close()
+		n.directSrv = nil
+	}
+	if n.directDone != nil {
+		select {
+		case <-n.directDone:
+		case <-time.After(2 * time.Second):
+		}
+		n.directDone = nil
+	}
 }
 
 func (n *Node) runWorker(ctx context.Context, slot uint16) {
-	backoff := n.cfg.ReconnectMin.Duration
-	maxBackoff := n.cfg.ReconnectMax.Duration
+	n.cfgMu.RLock()
+	cfg := *n.cfg
+	n.cfgMu.RUnlock()
+
+	backoff := cfg.ReconnectMin.Duration
+	maxBackoff := cfg.ReconnectMax.Duration
 	if backoff <= 0 {
 		backoff = time.Second
 	}
@@ -101,7 +365,6 @@ func (n *Node) runWorker(ctx context.Context, slot uint16) {
 		maxBackoff = 15 * time.Second
 	}
 
-	// Small initial stagger so pool workers don't stampede simultaneously
 	if slot > 0 {
 		stagger := time.Duration(slot) * 150 * time.Millisecond
 		select {
@@ -116,12 +379,12 @@ func (n *Node) runWorker(ctx context.Context, slot uint16) {
 			return
 		}
 
-		sess, err := transport.Dial(ctx, n.cfg, slot)
+		sess, err := transport.Dial(ctx, &cfg, slot)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			log.Printf("[node/%s] slot #%d dial failed: %v (retrying in %s)", n.cfg.NodeID, slot, err, backoff)
+			log.Printf("[node/%s] slot #%d dial failed: %v (retrying in %s)", cfg.NodeID, slot, err, backoff)
 			sleepWithJitter(ctx, backoff)
 			backoff *= 2
 			if backoff > maxBackoff {
@@ -130,10 +393,10 @@ func (n *Node) runWorker(ctx context.Context, slot uint16) {
 			continue
 		}
 
-		backoff = n.cfg.ReconnectMin.Duration
+		backoff = cfg.ReconnectMin.Duration
 		active := n.activeConns.Add(1)
 		log.Printf("[node/%s] slot #%d connected to hub %s via %s (active_pool=%d/%d)",
-			n.cfg.NodeID, slot, n.cfg.HubAddr, n.cfg.Transport, active, n.cfg.PoolSize)
+			cfg.NodeID, slot, cfg.HubAddr, cfg.Transport, active, cfg.PoolSize)
 
 		serveErr := n.serveSession(ctx, sess)
 
@@ -143,7 +406,7 @@ func (n *Node) runWorker(ctx context.Context, slot uint16) {
 			return
 		}
 		log.Printf("[node/%s] slot #%d disconnected: %v (active_pool=%d/%d), reconnecting...",
-			n.cfg.NodeID, slot, serveErr, rem, n.cfg.PoolSize)
+			cfg.NodeID, slot, serveErr, rem, cfg.PoolSize)
 		sleepWithJitter(ctx, backoff)
 	}
 }
@@ -174,6 +437,9 @@ func (n *Node) handleStream(ctx context.Context, stream net.Conn) {
 		}
 		_ = stream.Close()
 
+	case protocol.StreamTypeBench:
+		n.handleBenchStream(stream, targetAddr)
+
 	case protocol.StreamTypeTCP:
 		n.handleTCPStream(ctx, stream, targetAddr)
 
@@ -183,6 +449,37 @@ func (n *Node) handleStream(ctx context.Context, stream net.Conn) {
 	default:
 		_ = protocol.WriteStreamReply(stream, protocol.StreamReplyFail)
 		_ = stream.Close()
+	}
+}
+
+func (n *Node) handleBenchStream(stream net.Conn, sizeStr string) {
+	defer stream.Close()
+	const maxBenchBytes = 4 * 1024 * 1024
+	totalBytes := 512 * 1024
+	if parsed, err := strconv.Atoi(sizeStr); err == nil && parsed > 0 {
+		totalBytes = parsed
+	}
+	if totalBytes > maxBenchBytes {
+		totalBytes = maxBenchBytes
+	}
+
+	_ = stream.SetDeadline(time.Now().Add(15 * time.Second))
+	chunk := make([]byte, 32*1024)
+	for i := range chunk {
+		chunk[i] = byte(i*31 + 7)
+	}
+
+	remaining := totalBytes
+	for remaining > 0 {
+		toWrite := len(chunk)
+		if remaining < toWrite {
+			toWrite = remaining
+		}
+		written, err := stream.Write(chunk[:toWrite])
+		if err != nil {
+			return
+		}
+		remaining -= written
 	}
 }
 
@@ -229,7 +526,9 @@ func (n *Node) handleUDPStream(ctx context.Context, stream net.Conn, targetAddr 
 	}
 	_ = stream.SetDeadline(time.Time{})
 
+	n.cfgMu.RLock()
 	timeout := n.cfg.UDPTimeout.Duration
+	n.cfgMu.RUnlock()
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
@@ -247,7 +546,6 @@ func (n *Node) handleUDPStream(ctx context.Context, stream net.Conn, targetAddr 
 		})
 	}
 
-	// Cancel if parent ctx is cancelled
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -259,7 +557,6 @@ func (n *Node) handleUDPStream(ctx context.Context, stream net.Conn, targetAddr 
 	var wg sync.WaitGroup
 	wg.Add(2)
 
-	// Hub -> Local UDP target
 	go func() {
 		defer wg.Done()
 		defer closeBoth()
@@ -280,7 +577,6 @@ func (n *Node) handleUDPStream(ctx context.Context, stream net.Conn, targetAddr 
 		}
 	}()
 
-	// Local UDP target -> Hub
 	go func() {
 		defer wg.Done()
 		defer closeBoth()

@@ -240,6 +240,20 @@ func (h *Hub) CertPin() string {
 	return h.certPin
 }
 
+// ConfigPath returns the path to the hub's YAML configuration file.
+func (h *Hub) ConfigPath() string {
+	return h.configPath
+}
+
+// PeersAndRoutes returns thread-safe copies of configured direct peers and port-forwarding routes.
+func (h *Hub) PeersAndRoutes() ([]config.PeerConfig, []config.RouteConfig) {
+	h.cfgMu.RLock()
+	defer h.cfgMu.RUnlock()
+	peers := append([]config.PeerConfig(nil), h.cfg.Peers...)
+	routes := append([]config.RouteConfig(nil), h.cfg.Routes...)
+	return peers, routes
+}
+
 // ListenAddr returns the bound transport listener address (useful when listening on :0 in tests).
 func (h *Hub) ListenAddr() string {
 	if h.srv == nil {

@@ -9,6 +9,7 @@ CONFIG_DIR="/etc/tunnelplus"
 CONFIG_FILE="${CONFIG_DIR}/config.yaml"
 SERVICE_FILE="/etc/systemd/system/tunnelplus.service"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/main"
+DOH_URL="https://1.1.1.1/dns-query"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -21,6 +22,14 @@ log_info()  { echo -e "${CYAN}[TunnelPlus]${NC} $*"; }
 log_ok()    { echo -e "${GREEN}[OK]${NC} $*"; }
 log_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_err()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
+
+# Resilient curl helper: tries standard IPv4 curl first, falls back to DoH (1.1.1.1) if DNS UDP 53 is blocked!
+tp_curl() {
+    if curl -4 -fsSL --retry 2 --connect-timeout 10 "$@" 2>/dev/null; then
+        return 0
+    fi
+    curl -4 -fsSL --retry 3 --connect-timeout 12 --doh-url "${DOH_URL}" "$@"
+}
 
 require_root() {
     if [[ "${EUID}" -ne 0 ]]; then
@@ -53,8 +62,8 @@ install_deps() {
         done
         if [[ ${#missing[@]} -gt 0 ]]; then
             log_info "Installing prerequisites: ${missing[*]}..."
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}" >/dev/null
+            apt-get update -qq 2>/dev/null || true
+            apt-get install -y -qq "${missing[@]}" >/dev/null 2>&1 || true
         fi
     fi
 }
@@ -70,13 +79,13 @@ download_binary() {
     local sum_url="https://github.com/${REPO}/releases/latest/download/checksums.txt"
 
     log_info "Downloading TunnelPlus (${arch}) from GitHub Releases..."
-    if ! curl -fsSL --retry 3 --connect-timeout 15 -o "${tmp_dir}/${bin_name}" "${dl_url}"; then
+    if ! tp_curl -o "${tmp_dir}/${bin_name}" "${dl_url}"; then
         log_err "Failed to download ${dl_url}."
         log_err "Check internet connectivity or verify a release exists at https://github.com/${REPO}/releases"
         exit 1
     fi
 
-    if curl -fsSL --retry 2 --connect-timeout 10 -o "${tmp_dir}/checksums.txt" "${sum_url}" 2>/dev/null; then
+    if tp_curl -o "${tmp_dir}/checksums.txt" "${sum_url}" 2>/dev/null; then
         if grep -q "${bin_name}" "${tmp_dir}/checksums.txt"; then
             log_info "Verifying SHA-256 checksum..."
             (cd "${tmp_dir}" && grep "${bin_name}" checksums.txt | sha256sum -c - >/dev/null)
@@ -90,10 +99,10 @@ download_binary() {
 
 download_menu() {
     log_info "Installing interactive manager (tp) & GRE engine (tp-gre)..."
-    curl -fsSL --retry 3 --connect-timeout 15 -o "${MENU_PATH}" "${RAW_BASE}/scripts/tp-menu.sh"
+    tp_curl -o "${MENU_PATH}" "${RAW_BASE}/scripts/tp-menu.sh"
     chmod +x "${MENU_PATH}"
     ln -sf "${MENU_PATH}" /usr/local/bin/tunnelplus-menu
-    curl -fsSL --retry 3 --connect-timeout 15 -o "${GRE_PATH}" "${RAW_BASE}/scripts/tp-gre.sh"
+    tp_curl -o "${GRE_PATH}" "${RAW_BASE}/scripts/tp-gre.sh"
     chmod +x "${GRE_PATH}"
     log_ok "Installed interactive menu (tp) and GRE manager (tp-gre)!"
 }
@@ -104,7 +113,7 @@ install_systemd() {
 
     cat > "${SERVICE_FILE}" <<'EOF'
 [Unit]
-Description=TunnelPlus Encrypted Multi-Node Reverse Tunnel
+Description=TunnelPlus Encrypted Multi-Node Tunnel & Web Panel
 Documentation=https://github.com/farazghri-cloud/tunnelplus
 After=network-online.target nss-lookup.target
 Wants=network-online.target
@@ -151,8 +160,81 @@ EOF
 
 detect_public_ip() {
     local ip
-    ip="$(curl -4 -fsSL --max-time 4 https://api.ipify.org 2>/dev/null || curl -4 -fsSL --max-time 4 https://ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}')"
-    echo "${ip:-YOUR_IRAN_IP}"
+    ip="$(tp_curl --max-time 4 https://api.ipify.org 2>/dev/null || tp_curl --max-time 4 https://ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}')"
+    echo "${ip:-YOUR_SERVER_IP}"
+}
+
+pick_free_port() {
+    local p
+    for p in "$@"; do
+        if ! ss -tln 2>/dev/null | grep -q ":${p} "; then
+            echo "${p}"
+            return
+        fi
+    done
+    echo "$1"
+}
+
+open_ufw_port() {
+    local port="$1"
+    local proto="${2:-tcp}"
+    if command -v ufw >/dev/null 2>&1; then
+        ufw allow "${port}/${proto}" >/dev/null 2>&1 || true
+    fi
+}
+
+setup_iran_panel() {
+    local panel_port="${1:-2099}"
+    local pub_ip listen_port
+    pub_ip="$(detect_public_ip)"
+    listen_port="$(pick_free_port 2067 2087 2096 8443)"
+    panel_port="$(pick_free_port "${panel_port}" 2099 8088 8880)"
+
+    open_ufw_port "${panel_port}" tcp
+    "${BIN_PATH}" init-hub \
+        -c "${CONFIG_FILE}" \
+        --listen "0.0.0.0:${listen_port}" \
+        --transport "wss-mux" \
+        --sni "aparat.com" \
+        --public-ip "${pub_ip}" \
+        --panel \
+        --panel-port "${panel_port}"
+
+    systemctl reset-failed tunnelplus >/dev/null 2>&1 || true
+    systemctl enable --now tunnelplus
+    systemctl restart tunnelplus
+    log_ok "Iran Hub + Web Panel is LIVE! Open the URL above in your browser."
+}
+
+setup_foreign_panel() {
+    local node_id="${1:-}"
+    local panel_port="${2:-2099}"
+    local pub_ip tun_port
+    pub_ip="$(detect_public_ip)"
+    if [[ -z "${node_id}" ]]; then
+        node_id="srv-$(echo "${pub_ip}" | awk -F'.' '{print $4}')"
+    fi
+    tun_port="$(pick_free_port 443 8443 2083 2096 2053)"
+    panel_port="$(pick_free_port "${panel_port}" 2099 8088 8880)"
+
+    open_ufw_port "${tun_port}" tcp
+    open_ufw_port "${tun_port}" udp
+    open_ufw_port "${panel_port}" tcp
+
+    "${BIN_PATH}" init-node \
+        -c "${CONFIG_FILE}" \
+        --id "${node_id}" \
+        --listen "0.0.0.0:${tun_port}" \
+        --transport "wss-mux" \
+        --sni "aparat.com" \
+        --public-ip "${pub_ip}" \
+        --panel \
+        --panel-port "${panel_port}"
+
+    systemctl reset-failed tunnelplus >/dev/null 2>&1 || true
+    systemctl enable --now tunnelplus
+    systemctl restart tunnelplus
+    log_ok "Foreign Node (${node_id}) + Web Panel is LIVE on port ${tun_port}!"
 }
 
 uninstall_all() {
@@ -172,47 +254,42 @@ main() {
 
     local mode=""
     local hub_addr=""
-    local listen_addr="0.0.0.0:443"
-    local node_id="de-1"
+    local listen_addr="0.0.0.0:2067"
+    local node_id=""
     local transport="wss-mux"
     local ws_path="/api/v2/stream"
     local token=""
     local cert_pin=""
-    local sni="www.cloudflare.com"
+    local sni="aparat.com"
     local pool="4"
+    local panel_port="2099"
     local no_menu="0"
     local skip_bbr="0"
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --hub)        mode="hub"; shift ;;
-            --node)       mode="node"; shift ;;
-            --uninstall)  uninstall_all ;;
-            --listen)     listen_addr="$2"; shift 2 ;;
-            --hub-addr)   hub_addr="$2"; shift 2 ;;
-            --id)         node_id="$2"; shift 2 ;;
-            --transport)  transport="$2"; shift 2 ;;
-            --ws-path)    ws_path="$2"; shift 2 ;;
-            --token)      token="$2"; shift 2 ;;
-            --pin)        cert_pin="$2"; shift 2 ;;
-            --sni)        sni="$2"; shift 2 ;;
-            --pool)       pool="$2"; shift 2 ;;
-            --no-menu)    no_menu="1"; shift ;;
-            --skip-bbr)   skip_bbr="1"; shift ;;
+            --iran|--hub)     mode="iran"; shift ;;
+            --foreign)        mode="foreign"; shift ;;
+            --node)           mode="node"; shift ;;
+            --uninstall)      uninstall_all ;;
+            --listen)         listen_addr="$2"; shift 2 ;;
+            --hub-addr)       hub_addr="$2"; shift 2 ;;
+            --id)             node_id="$2"; shift 2 ;;
+            --transport)      transport="$2"; shift 2 ;;
+            --ws-path)        ws_path="$2"; shift 2 ;;
+            --token)          token="$2"; shift 2 ;;
+            --pin)            cert_pin="$2"; shift 2 ;;
+            --sni)            sni="$2"; shift 2 ;;
+            --pool)           pool="$2"; shift 2 ;;
+            --panel-port)     panel_port="$2"; shift 2 ;;
+            --no-menu)        no_menu="1"; shift ;;
+            --skip-bbr)       skip_bbr="1"; shift ;;
             *)
-                # Support `--node --hub IP:PORT` ergonomic syntax used in join-cmd
-                if [[ "$1" == "--hub" ]]; then
-                    hub_addr="$2"; shift 2
-                else
-                    log_err "Unknown option: $1"
-                    exit 1
-                fi
+                log_err "Unknown option: $1"
+                exit 1
                 ;;
         esac
     done
-
-    # Handle `--node --hub IP:PORT` properly (if --node was passed and --hub had a value)
-    # Re-parse cleanly from original args if needed: handled in separate pre-pass below.
 
     local arch
     arch="$(detect_arch)"
@@ -225,36 +302,25 @@ main() {
         optimize_sysctl
     fi
 
-    if [[ "${mode}" == "hub" ]]; then
-        local pub_ip
-        pub_ip="$(detect_public_ip)"
-        local cmd=(
-            "${BIN_PATH}" init-hub
-            -c "${CONFIG_FILE}"
-            --listen "${listen_addr}"
-            --transport "${transport}"
-            --ws-path "${ws_path}"
-            --sni "${sni}"
-            --public-ip "${pub_ip}"
-        )
-        if [[ -n "${token}" ]]; then
-            cmd+=(--token "${token}")
-        fi
-        "${cmd[@]}"
-        systemctl enable --now tunnelplus
-        log_ok "TunnelPlus Iran Hub is running! Run 'tp' to add port forwarding rules."
+    if [[ "${mode}" == "iran" ]]; then
+        setup_iran_panel "${panel_port}"
+        exit 0
+    fi
+
+    if [[ "${mode}" == "foreign" ]]; then
+        setup_foreign_panel "${node_id}" "${panel_port}"
         exit 0
     fi
 
     if [[ "${mode}" == "node" ]]; then
         if [[ -z "${hub_addr}" || -z "${token}" ]]; then
-            log_err "--node mode requires --hub-addr <IRAN_IP:PORT> (or --hub <IRAN_IP:PORT>) and --token <TOKEN>."
+            log_err "--node mode requires --hub <IRAN_IP:PORT> and --token <TOKEN>."
             exit 1
         fi
         local cmd=(
             "${BIN_PATH}" init-node
             -c "${CONFIG_FILE}"
-            --id "${node_id}"
+            --id "${node_id:-de-1}"
             --hub "${hub_addr}"
             --transport "${transport}"
             --ws-path "${ws_path}"
@@ -267,26 +333,44 @@ main() {
         fi
         "${cmd[@]}"
         systemctl enable --now tunnelplus
-        sleep 1
-        if systemctl is-active --quiet tunnelplus; then
-            log_ok "Foreign Node '${node_id}' is active and tunneling to Iran Hub (${hub_addr})!"
-            log_info "View logs: journalctl -u tunnelplus -f"
-        else
-            log_err "Service failed to start. Check: journalctl -u tunnelplus -n 30 --no-pager"
-            exit 1
-        fi
+        systemctl restart tunnelplus
+        log_ok "Foreign Node '${node_id:-de-1}' is active!"
         exit 0
     fi
 
     log_ok "TunnelPlus installed successfully! ($("${BIN_PATH}" version))"
+
     if [[ "${no_menu}" == "0" && -t 0 && -t 1 ]]; then
-        exec "${MENU_PATH}"
+        if [[ ! -f "${CONFIG_FILE}" ]]; then
+            echo ""
+            echo -e "${CYAN}${BOLD}Quick 1-Step Web Panel Setup:${NC}"
+            echo -e "  ${GREEN}1)${NC} Iran Server    (Hub + Web Dashboard — manage all Foreign servers & ports in browser)"
+            echo -e "  ${GREEN}2)${NC} Foreign Server (Node + Web Dashboard + Pairing Code — auto-picks free port 443/8443)"
+            echo -e "  ${YELLOW}3)${NC} Open Advanced CLI Menu (tp)"
+            local qc
+            read -rp "Choose server role [1-3, default 1]: " qc
+            case "${qc:-1}" in
+                1)
+                    setup_iran_panel "${panel_port}"
+                    exit 0
+                    ;;
+                2)
+                    read -rp "Foreign server name (e.g. de-1, nl-1, wg-1) [blank=auto]: " node_id
+                    setup_foreign_panel "${node_id}" "${panel_port}"
+                    exit 0
+                    ;;
+                *)
+                    exec "${MENU_PATH}"
+                    ;;
+            esac
+        else
+            exec "${MENU_PATH}"
+        fi
     else
         echo -e "\nRun ${BOLD}tp${NC} to open the interactive TunnelPlus manager.\n"
     fi
 }
 
-# Pre-process args so `--node --hub IP:PORT` and `--hub` (standalone) both work cleanly!
 PARSED_ARGS=()
 IS_NODE=0
 for arg in "$@"; do

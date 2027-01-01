@@ -60,14 +60,27 @@ type Config struct {
 	ReconnectMin Duration `yaml:"reconnect_min,omitempty"`
 	ReconnectMax Duration `yaml:"reconnect_max,omitempty"`
 
+	// Built-in Web Dashboard & Agent API (both Iran Hub and Foreign Node)
+	Panel PanelConfig `yaml:"panel,omitempty"`
+
 	// Common forwarding timeouts
 	UDPTimeout Duration `yaml:"udp_timeout,omitempty"`
+}
+
+// PanelConfig configures the embedded Web Dashboard and authenticated Agent API.
+type PanelConfig struct {
+	Enabled      bool   `yaml:"enabled,omitempty"`
+	Listen       string `yaml:"listen,omitempty"`
+	Username     string `yaml:"username,omitempty"`
+	PasswordHash string `yaml:"password_hash,omitempty"`
+	PublicIP     string `yaml:"public_ip,omitempty"`
 }
 
 // PeerConfig configures an outbound Direct-Mode connection from the Iran Hub to a Foreign Server.
 type PeerConfig struct {
 	NodeID    string    `yaml:"node_id"`
 	Addr      string    `yaml:"addr"`
+	AgentAddr string    `yaml:"agent_addr,omitempty"`
 	Transport string    `yaml:"transport,omitempty"`
 	WSPath    string    `yaml:"ws_path,omitempty"`
 	Token     string    `yaml:"token,omitempty"`
@@ -196,6 +209,14 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.UDPTimeout.Duration <= 0 {
 		c.UDPTimeout.Duration = 60 * time.Second
+	}
+	if c.Panel.Enabled {
+		if c.Panel.Listen == "" {
+			c.Panel.Listen = "0.0.0.0:2099"
+		}
+		if c.Panel.Username == "" {
+			c.Panel.Username = "admin"
+		}
 	}
 
 	switch c.Mode {

@@ -1,0 +1,1193 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TunnelPlus — پنل مدیریت هوشمند تانل</title>
+  <style>
+    :root {
+      --bg: #070d19;
+      --surface: #101827;
+      --surface-2: #172133;
+      --border: #24324a;
+      --text: #e5edf8;
+      --muted: #8fa3bf;
+      --primary: #38bdf8;
+      --primary-strong: #0284c7;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.14);
+      --red: #f43f5e;
+      --red-bg: rgba(244, 63, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --violet: #a78bfa;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Vazirmatn", "IRANSans", Tahoma, "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top right, #0f1f3a 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 22px;
+      padding: 14px 18px;
+      background: rgba(16, 24, 39, 0.85);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      backdrop-filter: blur(8px);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #38bdf8, #6366f1);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 18px;
+      color: #fff;
+      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.25);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: 0.2px;
+    }
+    .brand small {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+    .badge.ok { color: var(--green); background: var(--green-bg); border-color: rgba(34,197,94,0.3); }
+    .badge.err { color: var(--red); background: var(--red-bg); border-color: rgba(244,63,94,0.3); }
+    .badge.warn { color: var(--amber); background: var(--amber-bg); border-color: rgba(245,158,11,0.35); }
+    .badge.info { color: var(--primary); background: rgba(56,189,248,0.12); border-color: rgba(56,189,248,0.3); }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+    }
+    .kpi-label {
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 700;
+      direction: ltr;
+      text-align: start;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .card-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card-sub {
+      color: var(--muted);
+      font-size: 13px;
+      margin: 0 0 14px;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--primary);
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      direction: ltr;
+      text-align: left;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 9px 15px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+      color: #fff;
+      background: var(--surface-2);
+      border-color: var(--border);
+    }
+    .btn:hover:not(:disabled) { filter: brightness(1.12); transform: translateY(-1px); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(135deg, #0ea5e9, #2563eb); border-color: transparent; }
+    .btn-success { background: linear-gradient(135deg, #16a34a, #15803d); border-color: transparent; }
+    .btn-danger { background: rgba(244, 63, 94, 0.16); color: #fda4af; border-color: rgba(244, 63, 94, 0.35); }
+    .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .table-wrap {
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      padding: 11px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: start;
+      white-space: nowrap;
+    }
+    th {
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    tr:last-child td { border-bottom: none; }
+    .code-box {
+      background: #060b14;
+      border: 1px dashed var(--primary);
+      border-radius: 12px;
+      padding: 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      word-break: break-all;
+      direction: ltr;
+      text-align: left;
+      color: #7dd3fc;
+      margin-bottom: 12px;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .chip input { width: auto; margin: 0; }
+    .chip.selected { border-color: var(--primary); background: rgba(56,189,248,0.14); }
+    .login-wrap {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 390px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 11px 18px;
+      border-radius: 12px;
+      background: #1e293b;
+      border: 1px solid var(--primary);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      z-index: 9999;
+      display: none;
+    }
+    .hidden { display: none !important; }
+    .spinner {
+      width: 15px;
+      height: 15px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .preview-bar {
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(56,189,248,0.1);
+      border: 1px solid rgba(56,189,248,0.28);
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+    .empty-msg {
+      color: var(--muted);
+      text-align: center;
+      padding: 22px;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Login Screen -->
+  <div id="loginView" class="login-wrap hidden">
+    <div class="login-card">
+      <div class="brand" style="margin-bottom:20px;justify-content:center;">
+        <div class="logo">T+</div>
+        <div>
+          <h1>TunnelPlus</h1>
+          <small id="loginSubtitle">ورود به پنل مدیریت تانل</small>
+        </div>
+      </div>
+      <form id="loginForm">
+        <div style="margin-bottom:12px;">
+          <label data-i18n="username">نام کاربری</label>
+          <input id="loginUser" value="admin" autocomplete="username" required />
+        </div>
+        <div style="margin-bottom:16px;">
+          <label data-i18n="password">رمز عبور</label>
+          <input id="loginPass" type="password" autocomplete="current-password" required />
+        </div>
+        <div id="loginErr" style="color:var(--red);font-size:12px;margin-bottom:10px;" class="hidden"></div>
+        <button class="btn btn-primary" style="width:100%;" type="submit" data-i18n="loginBtn">ورود به پنل</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main App -->
+  <div id="appView" class="container hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">T+</div>
+        <div>
+          <h1>TunnelPlus <span id="appVersion" style="font-size:12px;color:var(--muted);font-weight:500;"></span></h1>
+          <small id="roleLabel">...</small>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="roleBadge" class="badge info"></span>
+        <button class="btn btn-sm" id="langBtn" type="button">EN</button>
+        <button class="btn btn-sm" id="refreshBtn" type="button" data-i18n="refresh">بروزرسانی</button>
+        <button class="btn btn-sm btn-danger" id="logoutBtn" type="button" data-i18n="logout">خروج</button>
+      </div>
+    </header>
+
+    <!-- ================= IRAN HUB VIEW ================= -->
+    <div id="hubView" class="hidden">
+      <div class="grid-4">
+        <div class="kpi">
+          <div class="kpi-label" data-i18n="kpiOnline">سرورهای خارج آنلاین</div>
+          <div class="kpi-value" id="hubOnlineCount">0 / 0</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label" data-i18n="kpiStreams">استریم‌های فعال</div>
+          <div class="kpi-value" id="hubStreams">0</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label" data-i18n="kpiTraffic">ترافیک کل (ارسال / دریافت)</div>
+          <div class="kpi-value" id="hubTraffic" style="font-size:17px;">0 B / 0 B</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label" data-i18n="kpiUptime">مدت فعالیت</div>
+          <div class="kpi-value" id="hubUptime">0s</div>
+        </div>
+      </div>
+
+      <!-- Smart Pairing & Auto-Benchmark -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">⚡ <span data-i18n="pairTitle">اتصال سرور خارج جدید + تست هوشمند بهترین تانل</span></h2>
+        </div>
+        <p class="card-sub" data-i18n="pairSub">
+          کد اتصال (TP2-...) را از پنل سرور خارج کپی و اینجا پیست کنید؛ سپس روی «تست هوشمند» بزنید تا بهترین پروتکل را خودکار پیدا و با ۱ کلیک وصل کند.
+        </p>
+
+        <div style="margin-bottom:12px;">
+          <label data-i18n="pairingCodeLabel">کد اتصال سرور خارج (Pairing Code)</label>
+          <textarea id="pairCodeInput" rows="2" class="mono" placeholder="TP2-eyJ2IjoyLCJpZCI6..."></textarea>
+        </div>
+
+        <div id="pairPreview" class="preview-bar hidden"></div>
+
+        <div class="form-grid">
+          <div>
+            <label data-i18n="customId">نام دلخواه سرور خارج (اختیاری)</label>
+            <input id="pairNodeId" class="mono" placeholder="de-1 / nl-1 / wg-1" />
+          </div>
+          <div>
+            <label>SNI</label>
+            <input id="pairSni" class="mono" value="aparat.com" />
+          </div>
+          <div>
+            <label data-i18n="poolSize">تعداد کانال موازی (Pool)</label>
+            <input id="pairPool" type="number" min="1" max="32" value="4" />
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-primary" id="benchBtn" type="button">
+            ⚡ <span data-i18n="runBench">تست هوشمند همه پروتکل‌ها (Auto-Test)</span>
+          </button>
+          <button class="btn btn-success" id="quickConnectBtn" type="button">
+            🔗 <span data-i18n="quickConnect">اتصال مستقیم با تنظیمات فعلی</span>
+          </button>
+        </div>
+
+        <div id="benchBox" class="hidden" style="margin-top:16px;">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="colProto">پروتکل</th>
+                  <th data-i18n="colStatus">وضعیت</th>
+                  <th data-i18n="colPing">پینگ (RTT)</th>
+                  <th data-i18n="colSpeed">سرعت واقعی</th>
+                  <th data-i18n="colAction">عملیات</th>
+                </tr>
+              </thead>
+              <tbody id="benchBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Connected Foreign Servers -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">🌍 <span data-i18n="foreignListTitle">سرورهای خارج متصل به این سرور ایران</span></h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Node ID</th>
+                <th data-i18n="colAddr">آدرس خارج</th>
+                <th data-i18n="colProto">پروتکل</th>
+                <th>Pool</th>
+                <th data-i18n="colPing">پینگ</th>
+                <th>Streams</th>
+                <th>TX / RX</th>
+                <th data-i18n="colStatus">وضعیت</th>
+                <th data-i18n="colAction">عملیات</th>
+              </tr>
+            </thead>
+            <tbody id="nodesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Port Forwarding Manager -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">🔀 <span data-i18n="routesTitle">مدیریت پورت فورواردینگ (بدون قطعی)</span></h2>
+          <div class="btn-row">
+            <button class="btn btn-sm" type="button" id="presetWgBtn">🛡️ <span data-i18n="presetWg">پیش‌فرض وایرگارد (51820 UDP)</span></button>
+          </div>
+        </div>
+
+        <form id="routeForm">
+          <div class="form-grid">
+            <div>
+              <label data-i18n="routeName">نام قانون (انگلیسی)</label>
+              <input id="routeName" class="mono" placeholder="germany / wireguard" required />
+            </div>
+            <div>
+              <label data-i18n="routeProto">پروتکل</label>
+              <select id="routeProto">
+                <option value="both">TCP + UDP (پیشنهادی)</option>
+                <option value="tcp">فقط TCP</option>
+                <option value="udp">فقط UDP (وایرگارد)</option>
+              </select>
+            </div>
+            <div>
+              <label data-i18n="routePorts">پورت‌ها (تکی، چندتایی با کاما، تغییر پورت یا رنج)</label>
+              <input id="routePorts" class="mono" placeholder="42144  |  2053,2083  |  8443->443" required />
+            </div>
+            <div id="strategyWrap" class="hidden">
+              <label data-i18n="routeStrategy">استراتژی چندسروره</label>
+              <select id="routeStrategy">
+                <option value="failover">Failover (پشتیبان خودکار)</option>
+                <option value="least-rtt">Least-RTT (کمترین پینگ)</option>
+                <option value="round-robin">Round-Robin (تقسیم بار)</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="margin-bottom:14px;">
+            <label data-i18n="selectNodes">انتخاب سرور(های) خارج مقصد:</label>
+            <div id="routeNodeChips" class="chips"></div>
+          </div>
+
+          <button class="btn btn-primary" type="submit">➕ <span data-i18n="saveRoute">ذخیره و فعال‌سازی فوری</span></button>
+        </form>
+
+        <div class="table-wrap" style="margin-top:18px;">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="routeName">نام</th>
+                <th data-i18n="colTargets">سرور(های) خارج</th>
+                <th data-i18n="colProto">پروتکل</th>
+                <th data-i18n="colPorts">پورت‌ها</th>
+                <th data-i18n="colAction">عملیات</th>
+              </tr>
+            </thead>
+            <tbody id="routesBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================= FOREIGN NODE VIEW ================= -->
+    <div id="nodeView" class="hidden">
+      <div class="grid-4">
+        <div class="kpi">
+          <div class="kpi-label">Node ID</div>
+          <div class="kpi-value mono" id="nodeIdVal">-</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label" data-i18n="nodeListen">پورت و پروتکل تانل</div>
+          <div class="kpi-value mono" id="nodeListenVal" style="font-size:17px;">-</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label" data-i18n="nodePool">کانال‌های متصل از ایران</div>
+          <div class="kpi-value" id="nodePoolVal">0</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label" data-i18n="kpiTraffic">ترافیک (ارسال / دریافت)</div>
+          <div class="kpi-value" id="nodeTrafficVal" style="font-size:17px;">0 B / 0 B</div>
+        </div>
+      </div>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">🔑 <span data-i18n="nodePairTitle">کد اتصال به سرور ایران (Pairing Code)</span></h2>
+          <span class="badge ok"><span class="dot"></span> <span data-i18n="readyToPair">آماده اتصال و تست هوشمند</span></span>
+        </div>
+        <p class="card-sub" data-i18n="nodePairSub">
+          این کد را کپی کنید و داخل پنل وب سرور ایران در بخش «افزودن سرور خارج» پیست کنید. سرور ایران به‌صورت خودکار بهترین پروتکل را تست و اعمال می‌کند.
+        </p>
+        <div id="nodePairCode" class="code-box">...</div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="copyCodeBtn" type="button">📋 <span data-i18n="copyCode">کپی کد اتصال</span></button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">⚙️ <span data-i18n="manualSwitch">تغییر دستی پروتکل (اختیاری)</span></h2>
+        </div>
+        <div class="form-grid">
+          <div>
+            <label data-i18n="colProto">پروتکل</label>
+            <select id="nodeTrSelect">
+              <option value="wss-mux">wss-mux (TLS 1.3 WebSocket — پیشنهادی ایران)</option>
+              <option value="tls-mux">tls-mux (TLS 1.3 خالص)</option>
+              <option value="tcp-mux">tcp-mux (AES-256-GCM)</option>
+              <option value="quic">quic (UDP / HTTP3)</option>
+            </select>
+          </div>
+          <div>
+            <label>SNI</label>
+            <input id="nodeSniInput" class="mono" value="aparat.com" />
+          </div>
+        </div>
+        <button class="btn btn-success" id="nodeSwitchBtn" type="button">✅ <span data-i18n="applyBtn">ذخیره و اعمال فوری</span></button>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+<script>
+const I18N = {
+  fa: {
+    dir: 'rtl',
+    langBtn: 'EN',
+    username: 'نام کاربری',
+    password: 'رمز عبور',
+    loginBtn: 'ورود به پنل',
+    refresh: 'بروزرسانی',
+    logout: 'خروج',
+    roleHub: 'سرور ایران (Hub) — مدیریت تانل‌ها و پورت فوروارد',
+    roleNode: 'سرور خارج (Foreign Node) — آماده اتصال به سرور ایران',
+    kpiOnline: 'سرورهای خارج آنلاین',
+    kpiStreams: 'استریم‌های فعال',
+    kpiTraffic: 'ترافیک کل (ارسال / دریافت)',
+    kpiUptime: 'مدت فعالیت',
+    pairTitle: 'اتصال سرور خارج جدید + تست هوشمند بهترین تانل',
+    pairSub: 'کد اتصال (TP2-...) را از پنل سرور خارج کپی و اینجا پیست کنید؛ سپس روی «تست هوشمند» بزنید تا بهترین پروتکل را خودکار پیدا و با ۱ کلیک وصل کند.',
+    pairingCodeLabel: 'کد اتصال سرور خارج (Pairing Code)',
+    customId: 'نام دلخواه سرور خارج (اختیاری)',
+    poolSize: 'تعداد کانال موازی (Pool)',
+    runBench: 'تست هوشمند همه پروتکل‌ها (Auto-Test)',
+    quickConnect: 'اتصال مستقیم با تنظیمات فعلی',
+    colProto: 'پروتکل',
+    colStatus: 'وضعیت',
+    colPing: 'پینگ (RTT)',
+    colSpeed: 'سرعت واقعی',
+    colAction: 'عملیات',
+    colAddr: 'آدرس خارج',
+    colTargets: 'سرور(های) خارج',
+    colPorts: 'پورت‌ها',
+    foreignListTitle: 'سرورهای خارج متصل به این سرور ایران',
+    routesTitle: 'مدیریت پورت فورواردینگ (بدون قطعی)',
+    presetWg: 'پیش‌فرض وایرگارد (51820 UDP)',
+    routeName: 'نام قانون (انگلیسی)',
+    routeProto: 'پروتکل',
+    routePorts: 'پورت‌ها (تکی، چندتایی با کاما، تغییر پورت یا رنج)',
+    routeStrategy: 'استراتژی چندسروره',
+    selectNodes: 'انتخاب سرور(های) خارج مقصد:',
+    saveRoute: 'ذخیره و فعال‌سازی فوری',
+    nodeListen: 'پورت و پروتکل تانل',
+    nodePool: 'کانال‌های متصل از ایران',
+    nodePairTitle: 'کد اتصال به سرور ایران (Pairing Code)',
+    readyToPair: 'آماده اتصال و تست هوشمند',
+    nodePairSub: 'این کد را کپی کنید و داخل پنل وب سرور ایران در بخش «افزودن سرور خارج» پیست کنید. سرور ایران به‌صورت خودکار بهترین پروتکل را تست و اعمال می‌کند.',
+    copyCode: 'کپی کد اتصال',
+    manualSwitch: 'تغییر دستی پروتکل (اختیاری)',
+    applyBtn: 'ذخیره و اعمال فوری',
+    copied: 'کد اتصال کپی شد!',
+    testing: 'در حال تست پروتکل‌ها بین ایران و خارج (۵ تا ۱۰ ثانیه)...',
+    recommended: '⭐ پیشنهادی',
+    connectWith: 'اتصال با این پروتکل',
+    retest: '⚡ تست مجدد',
+    remove: 'حذف',
+    noForeign: 'هنوز هیچ سرور خارجی اضافه نشده است. کد اتصال سرور خارج را بالا وارد کنید.',
+    noRoutes: 'هنوز هیچ پورت فورواردی تعریف نشده است.',
+    connectedOk: 'اتصال با موفقیت انجام شد!',
+    routeSaved: 'پورت فوروارد بدون قطعی فعال شد!'
+  },
+  en: {
+    dir: 'ltr',
+    langBtn: 'فا',
+    username: 'Username',
+    password: 'Password',
+    loginBtn: 'Sign In',
+    refresh: 'Refresh',
+    logout: 'Logout',
+    roleHub: 'Iran Hub — Multi-Node Tunnel & Port Forwarding Manager',
+    roleNode: 'Foreign Node — Ready to Pair with Iran Hub',
+    kpiOnline: 'Online Foreign Nodes',
+    kpiStreams: 'Active Streams',
+    kpiTraffic: 'Total Traffic (TX / RX)',
+    kpiUptime: 'Uptime',
+    pairTitle: 'Pair New Foreign Server + Smart Auto-Benchmark',
+    pairSub: 'Paste the Pairing Code (TP2-...) from your Foreign Server panel, then run Auto-Test to benchmark all protocols and connect with 1 click.',
+    pairingCodeLabel: 'Foreign Server Pairing Code',
+    customId: 'Custom Node ID (optional)',
+    poolSize: 'Connection Pool Size',
+    runBench: 'Auto-Test All Protocols',
+    quickConnect: 'Quick Connect',
+    colProto: 'Protocol',
+    colStatus: 'Status',
+    colPing: 'Ping (RTT)',
+    colSpeed: 'Speed',
+    colAction: 'Action',
+    colAddr: 'Foreign Addr',
+    colTargets: 'Target Node(s)',
+    colPorts: 'Ports',
+    foreignListTitle: 'Connected Foreign Servers',
+    routesTitle: 'Port Forwarding Rules (Zero-Downtime)',
+    presetWg: 'WireGuard Preset (51820 UDP)',
+    routeName: 'Route Name',
+    routeProto: 'Protocol',
+    routePorts: 'Ports (single, comma list, remap a->b, or range)',
+    routeStrategy: 'Multi-Node Strategy',
+    selectNodes: 'Select Target Foreign Server(s):',
+    saveRoute: 'Save & Apply Live',
+    nodeListen: 'Tunnel Listen & Transport',
+    nodePool: 'Connected Iran Channels',
+    nodePairTitle: 'Pairing Code for Iran Hub',
+    readyToPair: 'Ready to Pair & Benchmark',
+    nodePairSub: 'Copy this code and paste it in your Iran Hub web panel to auto-benchmark and connect.',
+    copyCode: 'Copy Pairing Code',
+    manualSwitch: 'Manual Protocol Switch (Optional)',
+    applyBtn: 'Save & Apply',
+    copied: 'Pairing code copied!',
+    testing: 'Benchmarking all protocols between Iran and Foreign...',
+    recommended: '⭐ Best',
+    connectWith: 'Connect',
+    retest: '⚡ Re-Test',
+    remove: 'Remove',
+    noForeign: 'No foreign servers connected yet. Paste a Pairing Code above.',
+    noRoutes: 'No port forwarding rules configured yet.',
+    connectedOk: 'Connected successfully!',
+    routeSaved: 'Port forwarding rule activated live!'
+  }
+};
+
+let lang = localStorage.getItem('tp_lang') || 'fa';
+let appMode = '';
+let pollTimer = null;
+let lastBenchTarget = {};
+let availableNodes = [];
+
+const $ = (id) => document.getElementById(id);
+
+function applyLang() {
+  const dict = I18N[lang];
+  document.documentElement.lang = lang;
+  document.documentElement.dir = dict.dir;
+  $('langBtn').textContent = dict.langBtn;
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    const key = el.getAttribute('data-i18n');
+    if (dict[key]) el.textContent = dict[key];
+  });
+  if (appMode === 'hub') $('roleLabel').textContent = dict.roleHub;
+  if (appMode === 'node') $('roleLabel').textContent = dict.roleNode;
+}
+
+function showToast(msg, isErr = false) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.style.borderColor = isErr ? 'var(--red)' : 'var(--primary)';
+  t.style.display = 'block';
+  clearTimeout(t._tid);
+  t._tid = setTimeout(() => { t.style.display = 'none'; }, 3600);
+}
+
+function fmtBytes(b) {
+  if (!b || b < 1024) return (b || 0) + ' B';
+  const units = ['KiB', 'MiB', 'GiB', 'TiB'];
+  let v = b / 1024, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return v.toFixed(2) + ' ' + units[i];
+}
+
+function fmtDur(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  if (sec < 60) return sec + 's';
+  if (sec < 3600) return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  if (h < 24) return h + 'h ' + m + 'm';
+  return Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    showLogin();
+    throw new Error(data.error || 'Unauthorized');
+  }
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+function showLogin() {
+  clearInterval(pollTimer);
+  $('appView').classList.add('hidden');
+  $('loginView').classList.remove('hidden');
+}
+
+async function boot() {
+  applyLang();
+  try {
+    const me = await fetch('/api/me').then((r) => r.json());
+    appMode = me.mode || '';
+    if (!me.authenticated) {
+      showLogin();
+      return;
+    }
+    $('loginView').classList.add('hidden');
+    $('appView').classList.remove('hidden');
+    applyLang();
+    if (appMode === 'hub') {
+      $('roleBadge').textContent = 'IRAN HUB';
+      $('hubView').classList.remove('hidden');
+      $('nodeView').classList.add('hidden');
+      await refreshHub();
+      pollTimer = setInterval(refreshHub, 3500);
+    } else {
+      $('roleBadge').textContent = 'FOREIGN NODE';
+      $('nodeView').classList.remove('hidden');
+      $('hubView').classList.add('hidden');
+      await refreshNode();
+      pollTimer = setInterval(refreshNode, 3500);
+    }
+  } catch (e) {
+    showLogin();
+  }
+}
+
+async function refreshHub() {
+  try {
+    const data = await api('/api/hub/overview');
+    const st = data.status;
+    const peers = data.peers || [];
+    const routes = data.routes || [];
+    const liveMap = {};
+    (st.nodes || []).forEach((n) => { liveMap[n.node_id] = n; });
+
+    $('appVersion').textContent = 'v' + (st.version || '');
+    const allIds = Array.from(new Set([
+      ...peers.map((p) => p.node_id),
+      ...(st.nodes || []).map((n) => n.node_id)
+    ])).sort();
+
+    let onlineCount = 0;
+    allIds.forEach((id) => { if (liveMap[id] && liveMap[id].sessions > 0) onlineCount++; });
+
+    $('hubOnlineCount').textContent = `${onlineCount} / ${allIds.length}`;
+    $('hubStreams').textContent = st.active_conns || 0;
+    $('hubTraffic').textContent = `${fmtBytes(st.total_tx)} / ${fmtBytes(st.total_rx)}`;
+    $('hubUptime').textContent = fmtDur(st.uptime_sec);
+
+    // Render nodes table
+    const peerMap = {};
+    peers.forEach((p) => { peerMap[p.node_id] = p; });
+
+    const tbody = $('nodesBody');
+    if (allIds.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="9" class="empty-msg">${I18N[lang].noForeign}</td></tr>`;
+    } else {
+      tbody.innerHTML = allIds.map((id) => {
+        const live = liveMap[id] || {};
+        const peer = peerMap[id] || {};
+        const online = (live.sessions || 0) > 0;
+        const rtt = live.rtt_ms > 0 ? live.rtt_ms.toFixed(1) + ' ms' : '-';
+        const addr = peer.addr || live.remote_ip || '-';
+        const tr = peer.transport || st.transport || '-';
+        const poolText = peer.pool_size ? `${live.sessions || 0} / ${peer.pool_size}` : `${live.sessions || 0}`;
+        return `<tr>
+          <td class="mono"><strong>${esc(id)}</strong></td>
+          <td class="mono">${esc(addr)}</td>
+          <td><span class="badge info mono">${esc(tr)}</span></td>
+          <td class="mono">${esc(poolText)}</td>
+          <td class="mono">${esc(rtt)}</td>
+          <td class="mono">${live.active_streams || 0}</td>
+          <td class="mono">${fmtBytes(live.bytes_tx)} / ${fmtBytes(live.bytes_rx)}</td>
+          <td><span class="badge ${online ? 'ok' : 'err'}"><span class="dot"></span>${online ? 'ONLINE' : 'OFFLINE'}</span></td>
+          <td>
+            <div class="btn-row">
+              ${peer.addr ? `<button class="btn btn-sm" onclick="rebenchmarkPeer('${esc(id)}')">${I18N[lang].retest}</button>` : ''}
+              ${peer.addr ? `<button class="btn btn-sm btn-danger" onclick="removePeer('${esc(id)}')">${I18N[lang].remove}</button>` : ''}
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
+    }
+
+    // Update node selection chips for port forwarding (preserve current selections)
+    const prevKey = availableNodes.join(',');
+    const newKey = allIds.join(',');
+    if (prevKey !== newKey || $('routeNodeChips').children.length === 0) {
+      availableNodes = allIds;
+      renderNodeChips();
+    }
+
+    // Render routes table
+    const rbody = $('routesBody');
+    if (routes.length === 0) {
+      rbody.innerHTML = `<tr><td colspan="5" class="empty-msg">${I18N[lang].noRoutes}</td></tr>`;
+    } else {
+      rbody.innerHTML = routes.map((r) => {
+        const nodes = [];
+        if (r.node) nodes.push(r.node);
+        if (r.nodes) r.nodes.forEach((x) => { if (!nodes.includes(x)) nodes.push(x); });
+        return `<tr>
+          <td class="mono"><strong>${esc(r.name)}</strong></td>
+          <td class="mono">${esc(nodes.join(', '))} ${nodes.length > 1 ? `<span class="badge warn">${esc(r.strategy || 'failover')}</span>` : ''}</td>
+          <td><span class="badge info mono">${esc((r.protocol || 'tcp').toUpperCase())}</span></td>
+          <td class="mono">${esc((r.ports || []).join(', '))}</td>
+          <td><button class="btn btn-sm btn-danger" onclick="removeRoute('${esc(r.name)}')">${I18N[lang].remove}</button></td>
+        </tr>`;
+      }).join('');
+    }
+  } catch (e) {
+    // ignore transient poll errors
+  }
+}
+
+function renderNodeChips() {
+  const wrap = $('routeNodeChips');
+  if (availableNodes.length === 0) {
+    wrap.innerHTML = `<span style="color:var(--muted);font-size:12px;">${I18N[lang].noForeign}</span>`;
+    return;
+  }
+  const checkedSet = new Set(Array.from(wrap.querySelectorAll('input:checked')).map((i) => i.value));
+  wrap.innerHTML = availableNodes.map((id, idx) => {
+    const isChecked = checkedSet.size > 0 ? checkedSet.has(id) : idx === 0;
+    return `<label class="chip ${isChecked ? 'selected' : ''}">
+      <input type="checkbox" value="${esc(id)}" ${isChecked ? 'checked' : ''} onchange="onChipChange()" />
+      <span class="mono">${esc(id)}</span>
+    </label>`;
+  }).join('');
+  onChipChange();
+}
+
+window.onChipChange = function() {
+  const chips = $('routeNodeChips').querySelectorAll('.chip');
+  let count = 0;
+  chips.forEach((c) => {
+    const cb = c.querySelector('input');
+    c.classList.toggle('selected', cb.checked);
+    if (cb.checked) count++;
+  });
+  $('strategyWrap').classList.toggle('hidden', count <= 1);
+};
+
+async function refreshNode() {
+  try {
+    const snap = await api('/api/node/overview');
+    $('appVersion').textContent = 'v' + (snap.version || '');
+    $('nodeIdVal').textContent = snap.node_id || '-';
+    $('nodeListenVal').textContent = `${snap.listen || snap.hub_addr || '-'} (${snap.transport})`;
+    $('nodePoolVal').textContent = snap.active_pool || 0;
+    $('nodeTrafficVal').textContent = `${fmtBytes(snap.bytes_tx)} / ${fmtBytes(snap.bytes_rx)}`;
+    $('nodePairCode').textContent = snap.pairing_code || 'Direct mode required';
+    if (document.activeElement !== $('nodeTrSelect')) $('nodeTrSelect').value = snap.transport || 'wss-mux';
+    if (document.activeElement !== $('nodeSniInput') && snap.sni) $('nodeSniInput').value = snap.sni;
+  } catch (e) {}
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+
+// Decode Pairing Code live on paste/input
+$('pairCodeInput').addEventListener('input', async () => {
+  const code = $('pairCodeInput').value.trim();
+  const prev = $('pairPreview');
+  if (!code.startsWith('TP2-')) {
+    prev.classList.add('hidden');
+    return;
+  }
+  try {
+    const info = await api('/api/hub/decode-code', {
+      method: 'POST',
+      body: JSON.stringify({ code })
+    });
+    prev.innerHTML = `
+      <span class="badge ok">✓ کد معتبر</span>
+      <span class="mono"><strong>${esc(info.node_id)}</strong></span>
+      <span class="mono">${esc(info.host)}:${info.port}</span>
+      <span class="badge info mono">${esc(info.transport)}</span>
+      ${info.agent_port ? `<span class="badge ok">Auto-Test Ready (:${info.agent_port})</span>` : ''}
+    `;
+    prev.classList.remove('hidden');
+    if (!$('pairNodeId').value) $('pairNodeId').placeholder = info.node_id;
+    if (info.sni) $('pairSni').value = info.sni;
+  } catch (e) {
+    prev.innerHTML = `<span class="badge err">${esc(e.message)}</span>`;
+    prev.classList.remove('hidden');
+  }
+});
+
+// Smart Benchmark runner
+async function runBenchmark(payload) {
+  const btn = $('benchBtn');
+  btn.disabled = true;
+  $('benchBox').classList.remove('hidden');
+  $('benchBody').innerHTML = `<tr><td colspan="5" class="empty-msg"><span class="spinner"></span> ${I18N[lang].testing}</td></tr>`;
+  lastBenchTarget = payload;
+
+  try {
+    const res = await api('/api/hub/benchmark', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    const rows = res.results || [];
+    $('benchBody').innerHTML = rows.map((r) => {
+      const badge = r.ok
+        ? `<span class="badge ok"><span class="dot"></span>OK</span>`
+        : `<span class="badge err" title="${esc(r.error)}"><span class="dot"></span>FAIL</span>`;
+      const rec = r.recommended ? ` <span class="badge warn">${I18N[lang].recommended}</span>` : '';
+      const action = r.ok
+        ? `<button class="btn btn-sm ${r.recommended ? 'btn-success' : 'btn-primary'}" onclick="applyBenchChoice('${esc(r.transport)}')">${I18N[lang].connectWith}</button>`
+        : `<span style="color:var(--muted);font-size:11px;">${esc((r.error || '').slice(0, 60))}</span>`;
+      return `<tr>
+        <td class="mono"><strong>${esc(r.transport)}</strong>${rec}</td>
+        <td>${badge}</td>
+        <td class="mono">${r.ok ? r.rtt_ms.toFixed(1) + ' ms' : '-'}</td>
+        <td class="mono">${r.ok ? r.speed_mbps.toFixed(1) + ' Mbps' : '-'}</td>
+        <td>${action}</td>
+      </tr>`;
+    }).join('');
+  } catch (e) {
+    $('benchBody').innerHTML = `<tr><td colspan="5" class="empty-msg" style="color:var(--red);">${esc(e.message)}</td></tr>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$('benchBtn').addEventListener('click', () => {
+  const code = $('pairCodeInput').value.trim();
+  if (!code) { showToast('لطفاً ابتدا کد اتصال (TP2-...) را وارد کنید', true); return; }
+  runBenchmark({ pairing_code: code, sni: $('pairSni').value.trim() });
+});
+
+$('quickConnectBtn').addEventListener('click', async () => {
+  const code = $('pairCodeInput').value.trim();
+  if (!code) { showToast('لطفاً ابتدا کد اتصال (TP2-...) را وارد کنید', true); return; }
+  try {
+    await api('/api/hub/connect', {
+      method: 'POST',
+      body: JSON.stringify({
+        pairing_code: code,
+        node_id: $('pairNodeId').value.trim(),
+        sni: $('pairSni').value.trim(),
+        pool_size: parseInt($('pairPool').value, 10) || 4
+      })
+    });
+    showToast(I18N[lang].connectedOk);
+    $('pairCodeInput').value = '';
+    $('pairNodeId').value = '';
+    $('pairPreview').classList.add('hidden');
+    await refreshHub();
+  } catch (e) { showToast(e.message, true); }
+});
+
+window.applyBenchChoice = async function(tr) {
+  try {
+    const body = {
+      transport: tr,
+      sni: $('pairSni').value.trim(),
+      pool_size: parseInt($('pairPool').value, 10) || 4
+    };
+    if (lastBenchTarget.pairing_code) {
+      body.pairing_code = lastBenchTarget.pairing_code;
+      body.node_id = $('pairNodeId').value.trim();
+    } else if (lastBenchTarget.node_id) {
+      body.node_id = lastBenchTarget.node_id;
+    }
+    await api('/api/hub/connect', { method: 'POST', body: JSON.stringify(body) });
+    showToast(`${I18N[lang].connectedOk} (${tr})`);
+    $('pairCodeInput').value = '';
+    $('pairNodeId').value = '';
+    $('pairPreview').classList.add('hidden');
+    $('benchBox').classList.add('hidden');
+    await refreshHub();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.rebenchmarkPeer = function(nodeId) {
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  runBenchmark({ node_id: nodeId, sni: $('pairSni').value.trim() });
+};
+
+window.removePeer = async function(nodeId) {
+  if (!confirm(`Remove foreign server "${nodeId}"?`)) return;
+  try {
+    await api('/api/hub/peer/remove', { method: 'POST', body: JSON.stringify({ node_id: nodeId }) });
+    showToast('حذف شد');
+    await refreshHub();
+  } catch (e) { showToast(e.message, true); }
+};
+
+// Route save & remove
+$('presetWgBtn').addEventListener('click', () => {
+  $('routeName').value = 'wireguard';
+  $('routeProto').value = 'udp';
+  $('routePorts').value = '51820';
+  showToast('پیش‌فرض وایرگارد (51820 UDP) پر شد — سرور خارج مقصد را انتخاب و ذخیره کنید');
+});
+
+$('routeForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const nodes = Array.from($('routeNodeChips').querySelectorAll('input:checked')).map((i) => i.value);
+  if (nodes.length === 0) { showToast('حداقل یک سرور خارج انتخاب کنید', true); return; }
+  try {
+    await api('/api/hub/route/save', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: $('routeName').value.trim(),
+        nodes,
+        strategy: $('routeStrategy').value,
+        protocol: $('routeProto').value,
+        ports: [$('routePorts').value.trim()]
+      })
+    });
+    showToast(I18N[lang].routeSaved);
+    $('routeName').value = '';
+    $('routePorts').value = '';
+    await refreshHub();
+  } catch (e) { showToast(e.message, true); }
+});
+
+window.removeRoute = async function(name) {
+  if (!confirm(`Remove route "${name}"?`)) return;
+  try {
+    await api('/api/hub/route/remove', { method: 'POST', body: JSON.stringify({ name }) });
+    showToast('قانون پورت حذف شد');
+    await refreshHub();
+  } catch (e) { showToast(e.message, true); }
+};
+
+// Foreign Node actions
+$('copyCodeBtn').addEventListener('click', async () => {
+  const code = $('nodePairCode').textContent.trim();
+  try {
+    await navigator.clipboard.writeText(code);
+    showToast(I18N[lang].copied);
+  } catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = code;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    showToast(I18N[lang].copied);
+  }
+});
+
+$('nodeSwitchBtn').addEventListener('click', async () => {
+  try {
+    await api('/api/node/switch', {
+      method: 'POST',
+      body: JSON.stringify({
+        transport: $('nodeTrSelect').value,
+        sni: $('nodeSniInput').value.trim()
+      })
+    });
+    showToast(I18N[lang].connectedOk);
+    await refreshNode();
+  } catch (e) { showToast(e.message, true); }
+});
+
+// Auth & topbar actions
+$('loginForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  $('loginErr').classList.add('hidden');
+  try {
+    await api('/api/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: $('loginUser').value.trim(),
+        password: $('loginPass').value
+      })
+    });
+    $('loginPass').value = '';
+    await boot();
+  } catch (e) {
+    $('loginErr').textContent = e.message;
+    $('loginErr').classList.remove('hidden');
+  }
+});
+
+$('logoutBtn').addEventListener('click', async () => {
+  await fetch('/api/logout', { method: 'POST' });
+  showLogin();
+});
+
+$('refreshBtn').addEventListener('click', () => {
+  if (appMode === 'hub') refreshHub(); else refreshNode();
+});
+
+$('langBtn').addEventListener('click', () => {
+  lang = lang === 'fa' ? 'en' : 'fa';
+  localStorage.setItem('tp_lang', lang);
+  applyLang();
+  if (appMode === 'hub') refreshHub(); else refreshNode();
+});
+
+boot();
+</script>
+</body>
+</html>

@@ -418,6 +418,37 @@ service_menu() {
     esac
 }
 
+enable_panel_menu() {
+    clear
+    echo -e "${CYAN}${BOLD}=== Built-in Web Dashboard (Iran & Foreign) ===${NC}"
+    if [[ ! -f "${CONFIG_FILE}" ]]; then
+        echo -e "${RED}Please configure Iran Hub (1) or Foreign Node (2) first.${NC}"
+        pause
+        return
+    fi
+    local port user pass pub_ip
+    read -rp "Web Panel Port [default 2099]: " port
+    port="${port:-2099}"
+    read -rp "Username [default admin]: " user
+    user="${user:-admin}"
+    read -rp "Password [leave blank to auto-generate]: " pass
+    pub_ip="$(detect_public_ip)"
+    read -rp "Public IP [detected: ${pub_ip}]: " input_ip
+    pub_ip="${input_ip:-${pub_ip}}"
+
+    if command -v ufw >/dev/null 2>&1; then
+        ufw allow "${port}/tcp" >/dev/null 2>&1 || true
+    fi
+    local cmd=("${BIN}" panel enable -c "${CONFIG_FILE}" --port "${port}" --user "${user}" --public-ip "${pub_ip}")
+    if [[ -n "${pass}" ]]; then
+        cmd+=(--pass "${pass}")
+    fi
+    "${cmd[@]}"
+    systemctl restart tunnelplus
+    echo -e "\n${GREEN}[OK] Web Panel is now active on http://${pub_ip}:${port}${NC}"
+    pause
+}
+
 gre_menu() {
     while true; do
         clear
@@ -505,6 +536,7 @@ while true; do
     echo -e "  ${BLUE}7)${NC} Print One-Line Join Command (Reverse Mode)"
     echo -e "  ${BLUE}12)${NC} Manage Direct-Mode Foreign Peers (Iran -> Foreign)"
     echo -e "  ${GREEN}13)${NC} GRE Kernel Tunnel Manager (Layer-3 IP Proto 47, 1-to-N)"
+    echo -e "  ${CYAN}14)${NC} Enable / Reset Built-in Web Panel (Browser Dashboard + Auto-Test)"
     echo -e "────────────────────────────────────────────────────────────"
     echo -e "  ${YELLOW}8)${NC} Optimize Ubuntu Kernel (BBR + High-Speed Sysctl)"
     echo -e "  ${YELLOW}9)${NC} Service Controls & Live Logs"
@@ -512,7 +544,7 @@ while true; do
     echo -e "  ${RED}11)${NC} Uninstall TunnelPlus"
     echo -e "  ${NC}0)${NC} Exit"
     echo -e "────────────────────────────────────────────────────────────"
-    read -rp "Select an option [0-13]: " choice
+    read -rp "Select an option [0-14]: " choice
 
     case "${choice}" in
         1) setup_iran_hub ;;
@@ -533,6 +565,7 @@ while true; do
             ;;
         12) manage_peers_menu ;;
         13) gre_menu ;;
+        14) enable_panel_menu ;;
         0) exit 0 ;;
         *) echo -e "${RED}Invalid choice.${NC}"; sleep 1 ;;
     esac

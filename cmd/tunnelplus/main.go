@@ -19,10 +19,11 @@ import (
 	tpcrypto "github.com/farazghri-cloud/tunnelplus/internal/crypto"
 	"github.com/farazghri-cloud/tunnelplus/internal/hub"
 	"github.com/farazghri-cloud/tunnelplus/internal/node"
+	"github.com/farazghri-cloud/tunnelplus/internal/web"
 )
 
 var (
-	version = "1.0.0"
+	version = "2.0.0"
 	commit  = "dev"
 )
 
@@ -51,6 +52,8 @@ func main() {
 		err = cmdRoute(args)
 	case "peer":
 		err = cmdPeer(args)
+	case "panel":
+		err = cmdPanel(args)
 	case "status":
 		err = cmdStatus(args)
 	case "reload":
@@ -87,6 +90,7 @@ Commands:
   run         Start the Hub (Iran) or Node (Foreign) daemon
   init-hub    Initialize an Iran Hub configuration & TLS 1.3 certificate
   init-node   Initialize a Foreign Node configuration (reverse or direct mode)
+  panel       Enable/manage the built-in Web Dashboard & Pairing Code (enable | code)
   peer        Manage Direct-Mode Foreign server peers on Iran Hub (add | remove | list)
   route       Manage port forwarding rules (add | remove | list)
   status      Show live Hub status, connected foreign nodes, RTT & active ports
@@ -119,6 +123,16 @@ func cmdRun(args []string) error {
 			return err
 		}
 
+		if cfg.Panel.Enabled {
+			panelSrv, perr := web.NewHubServer(cfg.Panel, h)
+			if perr != nil {
+				return perr
+			}
+			if perr := panelSrv.Start(ctx); perr != nil {
+				log.Printf("[hub] warning: failed to start web panel on %s: %v", cfg.Panel.Listen, perr)
+			}
+		}
+
 		reloadCh := make(chan os.Signal, 1)
 		notifyReload(reloadCh)
 		go func() {
@@ -139,9 +153,18 @@ func cmdRun(args []string) error {
 		return h.Serve(ctx)
 
 	case config.ModeNode:
-		n, err := node.New(cfg)
+		n, err := node.NewWithMeta(cfg, *cfgPath, version)
 		if err != nil {
 			return err
+		}
+		if cfg.Panel.Enabled {
+			panelSrv, perr := web.NewNodeServer(cfg.Panel, n)
+			if perr != nil {
+				return perr
+			}
+			if perr := panelSrv.Start(ctx); perr != nil {
+				log.Printf("[node] warning: failed to start web panel on %s: %v", cfg.Panel.Listen, perr)
+			}
 		}
 		return n.Run(ctx)
 
@@ -153,15 +176,19 @@ func cmdRun(args []string) error {
 func cmdInitHub(args []string) error {
 	fs := flag.NewFlagSet("init-hub", flag.ExitOnError)
 	cfgPath := fs.String("c", "/etc/tunnelplus/hub.yaml", "Output config path")
-	listen := fs.String("listen", "0.0.0.0:443", "Hub listen address (ip:port)")
-	tr := fs.String("transport", config.TransportTCP, "Transport: tcp-mux | wss-mux | tls-mux | quic")
+	listen := fs.String("listen", "0.0.0.0:2067", "Hub listen address (ip:port)")
+	tr := fs.String("transport", config.TransportWSS, "Transport: wss-mux | tls-mux | tcp-mux | quic")
 	wsPath := fs.String("ws-path", "/api/v2/stream", "WebSocket path (for wss-mux)")
 	sni := fs.String("sni", "aparat.com", "TLS SNI / Certificate CN")
 	token := fs.String("token", "", "Shared secret token (auto-generated if empty)")
 	certFile := fs.String("cert", "/etc/tunnelplus/certs/server.crt", "TLS certificate path")
 	keyFile := fs.String("key", "/etc/tunnelplus/certs/server.key", "TLS private key path")
 	adminAPI := fs.String("admin-api", "127.0.0.1:9099", "Local Admin API bind address")
-	publicIP := fs.String("public-ip", "YOUR_IRAN_IP", "Iran server public IP/domain (for join command display)")
+	publicIP := fs.String("public-ip", "YOUR_IRAN_IP", "Iran server public IP/domain")
+	enablePanel := fs.Bool("panel", true, "Enable built-in Web Dashboard")
+	panelPort := fs.Int("panel-port", 2099, "Web Dashboard listen port")
+	panelUser := fs.String("panel-user", "admin", "Web Dashboard username")
+	panelPass := fs.String("panel-pass", "", "Web Dashboard password (auto-generated if empty)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -175,6 +202,29 @@ func cmdInitHub(args []string) error {
 		}
 	}
 
+	var panelCfg config.PanelConfig
+	plainPass := strings.TrimSpace(*panelPass)
+	if *enablePanel {
+		if plainPass == "" {
+			var err error
+			plainPass, err = tpcrypto.GeneratePassword(12)
+			if err != nil {
+				return err
+			}
+		}
+		hash, err := tpcrypto.HashPassword(plainPass)
+		if err != nil {
+			return err
+		}
+		panelCfg = config.PanelConfig{
+			Enabled:      true,
+			Listen:       fmt.Sprintf("0.0.0.0:%d", *panelPort),
+			Username:     strings.TrimSpace(*panelUser),
+			PasswordHash: hash,
+			PublicIP:     strings.TrimSpace(*publicIP),
+		}
+	}
+
 	cfg := &config.Config{
 		Mode:      config.ModeHub,
 		Listen:    *listen,
@@ -182,6 +232,7 @@ func cmdInitHub(args []string) error {
 		WSPath:    *wsPath,
 		Token:     tok,
 		AdminAPI:  *adminAPI,
+		Panel:     panelCfg,
 		TLS: config.TLSConfig{
 			CertFile: *certFile,
 			KeyFile:  *keyFile,
@@ -203,24 +254,18 @@ func cmdInitHub(args []string) error {
 		return err
 	}
 
-	_, port := splitHostPortDefault(cfg.Listen, "443")
-
 	fmt.Println("============================================================")
-	fmt.Println("  TunnelPlus Hub (Iran Server) Initialized Successfully!")
+	fmt.Println("  TunnelPlus Iran Hub Initialized Successfully!")
 	fmt.Println("============================================================")
 	fmt.Printf("  Config     : %s\n", *cfgPath)
-	fmt.Printf("  Listen     : %s\n", cfg.Listen)
 	fmt.Printf("  Transport  : %s\n", cfg.Transport)
-	if cfg.Transport == config.TransportWSS {
-		fmt.Printf("  WS Path    : %s\n", cfg.WSPath)
-	}
-	fmt.Printf("  SNI        : %s\n", cfg.TLS.SNI)
-	fmt.Printf("  Token      : %s\n", cfg.Token)
 	fmt.Printf("  Cert Pin   : %s\n", pin)
-	fmt.Println("------------------------------------------------------------")
-	fmt.Println("  Run this ONE-LINE command on EACH Foreign Server (change --id for each server):")
-	fmt.Println()
-	fmt.Println(" ", buildJoinCommand(*publicIP, port, "de-1", cfg, pin, 4))
+	if panelCfg.Enabled {
+		fmt.Println("------------------------------------------------------------")
+		fmt.Printf("  Web Panel  : http://%s:%d\n", *publicIP, *panelPort)
+		fmt.Printf("  Username   : %s\n", panelCfg.Username)
+		fmt.Printf("  Password   : %s\n", plainPass)
+	}
 	fmt.Println("============================================================")
 	return nil
 }
@@ -240,7 +285,11 @@ func cmdInitNode(args []string) error {
 	sni := fs.String("sni", "aparat.com", "TLS SNI")
 	pool := fs.Int("pool", 4, "Connection pool size (1-32)")
 	insecure := fs.Bool("insecure", false, "Skip TLS verification if cert pin is not provided")
-	publicIP := fs.String("public-ip", "FOREIGN_IP", "Foreign server public IP (for direct peer-add display)")
+	publicIP := fs.String("public-ip", "FOREIGN_IP", "Foreign server public IP (for pairing code)")
+	enablePanel := fs.Bool("panel", true, "Enable built-in Web Dashboard & Smart Benchmark Agent (direct mode)")
+	panelPort := fs.Int("panel-port", 2099, "Web Dashboard & Agent port")
+	panelUser := fs.String("panel-user", "admin", "Web Dashboard username")
+	panelPass := fs.String("panel-pass", "", "Web Dashboard password (auto-generated if empty)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -262,6 +311,29 @@ func cmdInitNode(args []string) error {
 		}
 	}
 
+	var panelCfg config.PanelConfig
+	plainPass := strings.TrimSpace(*panelPass)
+	if *enablePanel && strings.TrimSpace(*listen) != "" {
+		if plainPass == "" {
+			var err error
+			plainPass, err = tpcrypto.GeneratePassword(12)
+			if err != nil {
+				return err
+			}
+		}
+		hash, err := tpcrypto.HashPassword(plainPass)
+		if err != nil {
+			return err
+		}
+		panelCfg = config.PanelConfig{
+			Enabled:      true,
+			Listen:       fmt.Sprintf("0.0.0.0:%d", *panelPort),
+			Username:     strings.TrimSpace(*panelUser),
+			PasswordHash: hash,
+			PublicIP:     strings.TrimSpace(*publicIP),
+		}
+	}
+
 	cfg := &config.Config{
 		Mode:      config.ModeNode,
 		NodeID:    strings.TrimSpace(*nodeID),
@@ -271,6 +343,7 @@ func cmdInitNode(args []string) error {
 		WSPath:    strings.TrimSpace(*wsPath),
 		Token:     tok,
 		PoolSize:  *pool,
+		Panel:     panelCfg,
 		TLS: config.TLSConfig{
 			CertFile:           *certFile,
 			KeyFile:            *keyFile,
@@ -290,23 +363,24 @@ func cmdInitNode(args []string) error {
 	}
 
 	if cfg.Listen != "" {
-		_, certPin, err := tpcrypto.EnsureHubCertificate(cfg.TLS)
+		nObj, err := node.NewWithMeta(cfg, *cfgPath, version)
 		if err != nil {
 			return err
 		}
-		_, port := splitHostPortDefault(cfg.Listen, "2067")
+		pairCode, _ := nObj.PairingCode()
 		fmt.Println("============================================================")
-		fmt.Printf("  Foreign Node %q Initialized in DIRECT Mode!\n", cfg.NodeID)
+		fmt.Printf("  Foreign Node %q Initialized Successfully!\n", cfg.NodeID)
 		fmt.Println("============================================================")
-		fmt.Printf("  Listen    : %s\n", cfg.Listen)
-		fmt.Printf("  Transport : %s\n", cfg.Transport)
-		fmt.Printf("  Token     : %s\n", cfg.Token)
-		fmt.Printf("  Cert Pin  : %s\n", certPin)
+		fmt.Printf("  Tunnel    : %s (%s)\n", cfg.Listen, cfg.Transport)
+		if panelCfg.Enabled {
+			fmt.Printf("  Web Panel : http://%s:%d\n", *publicIP, *panelPort)
+			fmt.Printf("  Username  : %s\n", panelCfg.Username)
+			fmt.Printf("  Password  : %s\n", plainPass)
+		}
 		fmt.Println("------------------------------------------------------------")
-		fmt.Println("  Run this command on your IRAN Hub to connect to this server:")
+		fmt.Println("  Pairing Code (paste into Iran Web Panel -> Auto-Test & Connect):")
 		fmt.Println()
-		fmt.Printf("  tunnelplus peer add -c /etc/tunnelplus/config.yaml --id %s --addr %s:%s --transport %s --token %s --pin %s --sni %s --pool %d\n",
-			cfg.NodeID, *publicIP, port, cfg.Transport, cfg.Token, certPin, cfg.TLS.SNI, cfg.PoolSize)
+		fmt.Println(" ", pairCode)
 		fmt.Println("============================================================")
 		return nil
 	}
@@ -314,6 +388,99 @@ func cmdInitNode(args []string) error {
 	fmt.Printf("Foreign Node %q configured at %s (hub=%s, transport=%s, pool=%d)\n",
 		cfg.NodeID, *cfgPath, cfg.HubAddr, cfg.Transport, cfg.PoolSize)
 	return nil
+}
+
+func cmdPanel(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: tunnelplus panel <enable|code> [flags]")
+	}
+	action := args[0]
+	rest := args[1:]
+
+	switch action {
+	case "enable":
+		fs := flag.NewFlagSet("panel enable", flag.ExitOnError)
+		cfgPath := fs.String("c", "/etc/tunnelplus/config.yaml", "Path to config.yaml")
+		port := fs.Int("port", 2099, "Web Panel port")
+		user := fs.String("user", "admin", "Web Panel username")
+		pass := fs.String("pass", "", "Web Panel password (auto-generated if empty)")
+		publicIP := fs.String("public-ip", "", "Public IP of this server")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			return err
+		}
+		plainPass := strings.TrimSpace(*pass)
+		if plainPass == "" {
+			plainPass, err = tpcrypto.GeneratePassword(12)
+			if err != nil {
+				return err
+			}
+		}
+		hash, err := tpcrypto.HashPassword(plainPass)
+		if err != nil {
+			return err
+		}
+		cfg.Panel.Enabled = true
+		cfg.Panel.Listen = fmt.Sprintf("0.0.0.0:%d", *port)
+		cfg.Panel.Username = strings.TrimSpace(*user)
+		cfg.Panel.PasswordHash = hash
+		if strings.TrimSpace(*publicIP) != "" {
+			cfg.Panel.PublicIP = strings.TrimSpace(*publicIP)
+		}
+		if err := config.Save(*cfgPath, cfg); err != nil {
+			return err
+		}
+
+		dispIP := cfg.Panel.PublicIP
+		if dispIP == "" {
+			dispIP = "SERVER_IP"
+		}
+		fmt.Println("============================================================")
+		fmt.Printf("  TunnelPlus Web Panel Enabled (%s)\n", cfg.Mode)
+		fmt.Println("============================================================")
+		fmt.Printf("  URL      : http://%s:%d\n", dispIP, *port)
+		fmt.Printf("  Username : %s\n", cfg.Panel.Username)
+		fmt.Printf("  Password : %s\n", plainPass)
+		if cfg.Mode == config.ModeNode && cfg.Listen != "" {
+			if nObj, nerr := node.NewWithMeta(cfg, *cfgPath, version); nerr == nil {
+				if code, cerr := nObj.PairingCode(); cerr == nil {
+					fmt.Println("------------------------------------------------------------")
+					fmt.Println("  Pairing Code:")
+					fmt.Println(" ", code)
+				}
+			}
+		}
+		fmt.Println("============================================================")
+		fmt.Println("  Restart service to activate: systemctl restart tunnelplus")
+		return nil
+
+	case "code":
+		fs := flag.NewFlagSet("panel code", flag.ExitOnError)
+		cfgPath := fs.String("c", "/etc/tunnelplus/config.yaml", "Path to node config.yaml")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			return err
+		}
+		nObj, err := node.NewWithMeta(cfg, *cfgPath, version)
+		if err != nil {
+			return err
+		}
+		code, err := nObj.PairingCode()
+		if err != nil {
+			return err
+		}
+		fmt.Println(code)
+		return nil
+
+	default:
+		return fmt.Errorf("unknown panel subcommand %q (expected enable or code)", action)
+	}
 }
 
 func cmdPeer(args []string) error {

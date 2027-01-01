@@ -24,9 +24,10 @@ const (
 	HandshakeErrDeny  byte = 0x03
 	HandshakeErrProto byte = 0x04
 
-	StreamTypeTCP  byte = 0x01
-	StreamTypeUDP  byte = 0x02
-	StreamTypePing byte = 0x03
+	StreamTypeTCP   byte = 0x01
+	StreamTypeUDP   byte = 0x02
+	StreamTypePing  byte = 0x03
+	StreamTypeBench byte = 0x04
 
 	StreamReplyOK   byte = 0x00
 	StreamReplyFail byte = 0x01

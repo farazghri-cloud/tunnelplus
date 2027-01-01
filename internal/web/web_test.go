@@ -1,0 +1,162 @@
+package web_test
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/farazghri-cloud/tunnelplus/internal/config"
+	tpcrypto "github.com/farazghri-cloud/tunnelplus/internal/crypto"
+	"github.com/farazghri-cloud/tunnelplus/internal/node"
+	"github.com/farazghri-cloud/tunnelplus/internal/protocol"
+	"github.com/farazghri-cloud/tunnelplus/internal/web"
+)
+
+func TestPairingCodeAndAuthHelpers(t *testing.T) {
+	p := protocol.PairingPayload{
+		Version:   2,
+		NodeID:    "de-1",
+		Host:      "1.2.3.4",
+		Port:      443,
+		AgentPort: 2099,
+		Transport: config.TransportWSS,
+		WSPath:    "/api/v2/stream",
+		SNI:       "aparat.com",
+		Token:     "0123456789abcdef0123456789abcdef",
+		CertPin:   "deadbeef",
+	}
+	code, err := protocol.EncodePairingCode(p)
+	if err != nil {
+		t.Fatalf("EncodePairingCode: %v", err)
+	}
+	decoded, err := protocol.DecodePairingCode("  " + code + "\n")
+	if err != nil {
+		t.Fatalf("DecodePairingCode: %v", err)
+	}
+	if decoded.NodeID != p.NodeID || decoded.Host != p.Host || decoded.Port != p.Port || decoded.AgentPort != p.AgentPort {
+		t.Fatalf("pairing mismatch: %+v vs %+v", decoded, p)
+	}
+
+	hash, err := tpcrypto.HashPassword("MySecretPass123")
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	if !tpcrypto.VerifyPassword("MySecretPass123", hash) {
+		t.Fatal("VerifyPassword failed on correct password")
+	}
+	if tpcrypto.VerifyPassword("wrong", hash) {
+		t.Fatal("VerifyPassword accepted wrong password")
+	}
+}
+
+func TestSmartAutoBenchmarkAndRemoteApply(t *testing.T) {
+	dir := t.TempDir()
+	token := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	// Find a port free on both TCP and UDP so all 4 transports (including QUIC) can bind it cleanly
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp: %v", err)
+	}
+	tunPort := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	cfgPath := filepath.Join(dir, "node.yaml")
+	nodeCfg := &config.Config{
+		Mode:      config.ModeNode,
+		NodeID:    "de-bench",
+		Listen:    fmt.Sprintf("127.0.0.1:%d", tunPort),
+		Transport: config.TransportWSS,
+		WSPath:    "/api/v2/stream",
+		Token:     token,
+		Panel: config.PanelConfig{
+			Enabled:  true,
+			Listen:   "127.0.0.1:0",
+			Username: "admin",
+			PublicIP: "127.0.0.1",
+		},
+		TLS: config.TLSConfig{
+			CertFile: filepath.Join(dir, "server.crt"),
+			KeyFile:  filepath.Join(dir, "server.key"),
+			AutoCert: true,
+			SNI:      "aparat.com",
+		},
+	}
+	if err := config.Save(cfgPath, nodeCfg); err != nil {
+		t.Fatalf("save nodeCfg: %v", err)
+	}
+
+	nObj, err := node.NewWithMeta(nodeCfg, cfgPath, "2.0.0-test")
+	if err != nil {
+		t.Fatalf("node.NewWithMeta: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	panelSrv, err := web.NewNodeServer(nodeCfg.Panel, nObj)
+	if err != nil {
+		t.Fatalf("web.NewNodeServer: %v", err)
+	}
+	if err := panelSrv.Start(ctx); err != nil {
+		t.Fatalf("panelSrv.Start: %v", err)
+	}
+
+	go func() { _ = nObj.Run(ctx) }()
+	time.Sleep(200 * time.Millisecond)
+
+	_, agentPortStr, err := net.SplitHostPort(panelSrv.Addr())
+	if err != nil {
+		t.Fatalf("split panel addr: %v", err)
+	}
+	agentPort, _ := strconv.Atoi(agentPortStr)
+
+	payload := protocol.PairingPayload{
+		Version:   2,
+		NodeID:    "de-bench",
+		Host:      "127.0.0.1",
+		Port:      tunPort,
+		AgentPort: agentPort,
+		Transport: config.TransportWSS,
+		WSPath:    "/api/v2/stream",
+		SNI:       "aparat.com",
+		Token:     token,
+		CertPin:   nObj.CertPin(),
+	}
+
+	results, agentUsed := web.RunBenchmark(ctx, payload)
+	if !agentUsed {
+		t.Fatal("expected Foreign Agent API to be reachable and used for multi-protocol benchmark")
+	}
+	if len(results) != 4 {
+		t.Fatalf("expected 4 transport benchmark results, got %d", len(results))
+	}
+
+	recCount := 0
+	for _, r := range results {
+		if !r.OK {
+			t.Fatalf("transport %s failed benchmark: %s", r.Transport, r.Error)
+		}
+		if r.RTTMs <= 0 || r.SpeedMbps <= 0 {
+			t.Fatalf("transport %s invalid metrics: rtt=%.2f speed=%.2f", r.Transport, r.RTTMs, r.SpeedMbps)
+		}
+		if r.Recommended {
+			recCount++
+		}
+	}
+	if recCount != 1 {
+		t.Fatalf("expected exactly 1 recommended transport, got %d", recCount)
+	}
+
+	// Verify 1-click remote apply switches Foreign Node permanently to tcp-mux
+	if err := web.ApplyRemoteTransport(ctx, panelSrv.Addr(), token, config.TransportTCP, "aparat.com", "/api/v2/stream"); err != nil {
+		t.Fatalf("ApplyRemoteTransport: %v", err)
+	}
+	if got := nObj.Snapshot().Transport; got != config.TransportTCP {
+		t.Fatalf("expected node transport %q after apply, got %q", config.TransportTCP, got)
+	}
+}

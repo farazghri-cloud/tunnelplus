@@ -21,6 +21,7 @@ import (
 type MuxSession interface {
 	OpenStream(ctx context.Context) (net.Conn, error)
 	AcceptStream(ctx context.Context) (net.Conn, error)
+	Done() <-chan struct{}
 	IsClosed() bool
 	Close() error
 	RemoteAddr() net.Addr
@@ -125,9 +126,10 @@ func (y *yamuxSession) AcceptStream(ctx context.Context) (net.Conn, error) {
 	}
 }
 
-func (y *yamuxSession) IsClosed() bool       { return y.sess.IsClosed() }
-func (y *yamuxSession) Close() error         { return y.sess.Close() }
-func (y *yamuxSession) RemoteAddr() net.Addr { return y.sess.RemoteAddr() }
+func (y *yamuxSession) Done() <-chan struct{} { return y.sess.CloseChan() }
+func (y *yamuxSession) IsClosed() bool        { return y.sess.IsClosed() }
+func (y *yamuxSession) Close() error          { return y.sess.Close() }
+func (y *yamuxSession) RemoteAddr() net.Addr  { return y.sess.RemoteAddr() }
 
 // wsConn adapts *websocket.Conn to a thread-safe net.Conn suitable for yamux.
 type wsConn struct {

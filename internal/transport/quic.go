@@ -167,6 +167,10 @@ func (q *quicMuxSession) AcceptStream(ctx context.Context) (net.Conn, error) {
 	return &quicStreamConn{stream: st, conn: q.conn}, nil
 }
 
+func (q *quicMuxSession) Done() <-chan struct{} {
+	return q.conn.Context().Done()
+}
+
 func (q *quicMuxSession) IsClosed() bool {
 	select {
 	case <-q.conn.Context().Done():

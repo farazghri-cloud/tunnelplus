@@ -412,3 +412,176 @@ func runMultiNodeScenario(t *testing.T, tr string) {
 		t.Fatal("hub did not shut down cleanly within 5s")
 	}
 }
+
+func TestEndToEndDirectModeAllTransports(t *testing.T) {
+	transports := []string{
+		config.TransportTCP,
+		config.TransportWSS,
+		config.TransportTLS,
+		config.TransportQUIC,
+	}
+
+	for _, tr := range transports {
+		t.Run(tr, func(t *testing.T) {
+			runDirectMultiNodeScenario(t, tr)
+		})
+	}
+}
+
+func runDirectMultiNodeScenario(t *testing.T, tr string) {
+	dir := t.TempDir()
+	token := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
+	deTCPAddr, stopDeTCP := startTCPEcho(t, "DIRECT-DE:")
+	defer stopDeTCP()
+	nlTCPAddr, stopNlTCP := startTCPEcho(t, "DIRECT-NL:")
+	defer stopNlTCP()
+	deUDPAddr, stopDeUDP := startUDPEcho(t, "DIRECT-UDP:")
+	defer stopDeUDP()
+
+	var deListenPort, nlListenPort int
+	if tr == config.TransportQUIC {
+		deListenPort = getFreeUDPPort(t)
+		nlListenPort = getFreeUDPPort(t)
+	} else {
+		deListenPort = getFreeTCPPort(t)
+		nlListenPort = getFreeTCPPort(t)
+	}
+	deListen := fmt.Sprintf("127.0.0.1:%d", deListenPort)
+	nlListen := fmt.Sprintf("127.0.0.1:%d", nlListenPort)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Start Foreign Server 1 (de-1) listening in DIRECT mode
+	deCtx, deCancel := context.WithCancel(ctx)
+	defer deCancel()
+	deCfg := &config.Config{
+		Mode:      config.ModeNode,
+		NodeID:    "de-1",
+		Listen:    deListen,
+		Transport: tr,
+		WSPath:    "/direct/ws",
+		Token:     token,
+		TLS: config.TLSConfig{
+			CertFile: filepath.Join(dir, "de.crt"),
+			KeyFile:  filepath.Join(dir, "de.key"),
+			AutoCert: true,
+			SNI:      "aparat.com",
+		},
+	}
+	deCfg.ApplyDefaults()
+	deNode, err := node.New(deCfg)
+	if err != nil {
+		t.Fatalf("node.New de-1: %v", err)
+	}
+	go func() { _ = deNode.Run(deCtx) }()
+
+	// Start Foreign Server 2 (nl-1) listening in DIRECT mode
+	nlCtx, nlCancel := context.WithCancel(ctx)
+	defer nlCancel()
+	nlCfg := &config.Config{
+		Mode:      config.ModeNode,
+		NodeID:    "nl-1",
+		Listen:    nlListen,
+		Transport: tr,
+		WSPath:    "/direct/ws",
+		Token:     token,
+		TLS: config.TLSConfig{
+			CertFile: filepath.Join(dir, "nl.crt"),
+			KeyFile:  filepath.Join(dir, "nl.key"),
+			AutoCert: true,
+			SNI:      "aparat.com",
+		},
+	}
+	nlCfg.ApplyDefaults()
+	nlNode, err := node.New(nlCfg)
+	if err != nil {
+		t.Fatalf("node.New nl-1: %v", err)
+	}
+	go func() { _ = nlNode.Run(nlCtx) }()
+
+	time.Sleep(150 * time.Millisecond)
+
+	iranPortDE := getFreeTCPPort(t)
+	iranPortNL := getFreeTCPPort(t)
+	iranPortUDP := getFreeUDPPort(t)
+
+	// Start Iran Hub dialing BOTH Foreign Servers outbound in DIRECT mode!
+	hubCfg := &config.Config{
+		Mode:      config.ModeHub,
+		Transport: tr,
+		WSPath:    "/direct/ws",
+		Token:     token,
+		AdminAPI:  "127.0.0.1:0",
+		TLS: config.TLSConfig{
+			CertFile: filepath.Join(dir, "hub.crt"),
+			KeyFile:  filepath.Join(dir, "hub.key"),
+			AutoCert: true,
+			SNI:      "aparat.com",
+		},
+		PingInterval: config.Duration{Duration: 2 * time.Second},
+		ReconnectMin: config.Duration{Duration: 200 * time.Millisecond},
+		ReconnectMax: config.Duration{Duration: 1 * time.Second},
+		Peers: []config.PeerConfig{
+			{NodeID: "de-1", Addr: deListen, PoolSize: 2, TLS: config.TLSConfig{SNI: "aparat.com", InsecureSkipVerify: true}},
+			{NodeID: "nl-1", Addr: nlListen, PoolSize: 2, TLS: config.TLSConfig{SNI: "aparat.com", InsecureSkipVerify: true}},
+		},
+		Routes: []config.RouteConfig{
+			{Name: "de-tcp", Node: "de-1", Protocol: config.ProtoTCP, BindIP: "127.0.0.1", Ports: []string{fmt.Sprintf("%d->%s", iranPortDE, deTCPAddr)}},
+			{Name: "nl-tcp", Node: "nl-1", Protocol: config.ProtoTCP, BindIP: "127.0.0.1", Ports: []string{fmt.Sprintf("%d->%s", iranPortNL, nlTCPAddr)}},
+			{Name: "de-udp", Node: "de-1", Protocol: config.ProtoUDP, BindIP: "127.0.0.1", Ports: []string{fmt.Sprintf("%d->%s", iranPortUDP, deUDPAddr)}},
+		},
+	}
+	hubCfg.ApplyDefaults()
+
+	h, err := hub.New(hubCfg, "", "test")
+	if err != nil {
+		t.Fatalf("hub.New direct: %v", err)
+	}
+	hubErrCh := make(chan error, 1)
+	go func() { hubErrCh <- h.Serve(ctx) }()
+
+	waitForNodes(t, h, map[string]int{"de-1": 2, "nl-1": 2}, 10*time.Second)
+
+	// Verify RTT ping succeeded on both direct peers
+	rttDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(rttDeadline) {
+		snap := h.Snapshot()
+		ok := len(snap.Nodes) == 2
+		for _, n := range snap.Nodes {
+			if n.RTTMs <= 0 {
+				ok = false
+			}
+		}
+		if ok {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, n := range h.Snapshot().Nodes {
+		if n.RTTMs <= 0 {
+			t.Fatalf("expected positive RTT for direct node %q on %s, got %.2f", n.NodeID, tr, n.RTTMs)
+		}
+	}
+
+	if got := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortDE), "hello"); got != "DIRECT-DE:hello" {
+		t.Fatalf("direct DE TCP got %q", got)
+	}
+	if got := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortNL), "world"); got != "DIRECT-NL:world" {
+		t.Fatalf("direct NL TCP got %q", got)
+	}
+	if got := udpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortUDP), "packet"); got != "DIRECT-UDP:packet" {
+		t.Fatalf("direct DE UDP got %q", got)
+	}
+
+	cancel()
+	select {
+	case err := <-hubErrCh:
+		if err != nil {
+			t.Fatalf("direct hub.Serve error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("direct hub did not shut down cleanly")
+	}
+}

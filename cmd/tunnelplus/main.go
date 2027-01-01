@@ -49,6 +49,8 @@ func main() {
 		err = cmdInitNode(args)
 	case "route":
 		err = cmdRoute(args)
+	case "peer":
+		err = cmdPeer(args)
 	case "status":
 		err = cmdStatus(args)
 	case "reload":
@@ -84,7 +86,8 @@ Usage:
 Commands:
   run         Start the Hub (Iran) or Node (Foreign) daemon
   init-hub    Initialize an Iran Hub configuration & TLS 1.3 certificate
-  init-node   Initialize a Foreign Node configuration
+  init-node   Initialize a Foreign Node configuration (reverse or direct mode)
+  peer        Manage Direct-Mode Foreign server peers on Iran Hub (add | remove | list)
   route       Manage port forwarding rules (add | remove | list)
   status      Show live Hub status, connected foreign nodes, RTT & active ports
   reload      Hot-reload Hub port forwarding rules with zero downtime
@@ -226,37 +229,59 @@ func cmdInitNode(args []string) error {
 	fs := flag.NewFlagSet("init-node", flag.ExitOnError)
 	cfgPath := fs.String("c", "/etc/tunnelplus/node.yaml", "Output config path")
 	nodeID := fs.String("id", "foreign-1", "Unique Foreign node identifier (e.g., de-1, nl-1)")
-	hubAddr := fs.String("hub", "", "Iran Hub address (IRAN_IP:PORT)")
+	hubAddr := fs.String("hub", "", "Iran Hub address for Reverse mode (IRAN_IP:PORT)")
+	listen := fs.String("listen", "", "Listen address for Direct mode (e.g., 0.0.0.0:2067)")
 	tr := fs.String("transport", config.TransportTCP, "Transport: tcp-mux | wss-mux | tls-mux | quic")
 	wsPath := fs.String("ws-path", "/api/v2/stream", "WebSocket path (for wss-mux)")
-	token := fs.String("token", "", "Shared secret token from Iran Hub")
-	pin := fs.String("pin", "", "Hub TLS certificate SHA-256 pin")
-	sni := fs.String("sni", "www.cloudflare.com", "TLS SNI")
+	token := fs.String("token", "", "Shared secret token (auto-generated in direct mode if empty)")
+	pin := fs.String("pin", "", "Hub TLS certificate SHA-256 pin (reverse mode)")
+	certFile := fs.String("cert", "/etc/tunnelplus/certs/server.crt", "TLS cert path (direct mode)")
+	keyFile := fs.String("key", "/etc/tunnelplus/certs/server.key", "TLS key path (direct mode)")
+	sni := fs.String("sni", "aparat.com", "TLS SNI")
 	pool := fs.Int("pool", 4, "Connection pool size (1-32)")
 	insecure := fs.Bool("insecure", false, "Skip TLS verification if cert pin is not provided")
+	publicIP := fs.String("public-ip", "FOREIGN_IP", "Foreign server public IP (for direct peer-add display)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	if strings.TrimSpace(*hubAddr) == "" {
-		return fmt.Errorf("--hub is required (e.g., --hub 1.2.3.4:443)")
+	if strings.TrimSpace(*listen) == "" && strings.TrimSpace(*hubAddr) == "" {
+		return fmt.Errorf("specify either --listen (direct mode) or --hub (reverse mode)")
 	}
-	if strings.TrimSpace(*token) == "" {
-		return fmt.Errorf("--token is required")
+
+	tok := strings.TrimSpace(*token)
+	if tok == "" {
+		if strings.TrimSpace(*listen) != "" {
+			var err error
+			tok, err = tpcrypto.GenerateToken()
+			if err != nil {
+				return err
+			}
+		} else {
+			return fmt.Errorf("--token is required in reverse mode")
+		}
 	}
 
 	cfg := &config.Config{
 		Mode:      config.ModeNode,
 		NodeID:    strings.TrimSpace(*nodeID),
 		HubAddr:   strings.TrimSpace(*hubAddr),
+		Listen:    strings.TrimSpace(*listen),
 		Transport: strings.TrimSpace(*tr),
 		WSPath:    strings.TrimSpace(*wsPath),
-		Token:     strings.TrimSpace(*token),
+		Token:     tok,
 		PoolSize:  *pool,
 		TLS: config.TLSConfig{
+			CertFile:           *certFile,
+			KeyFile:            *keyFile,
+			AutoCert:           strings.TrimSpace(*listen) != "",
 			SNI:                strings.TrimSpace(*sni),
 			CertPin:            strings.TrimSpace(*pin),
 			InsecureSkipVerify: *insecure || strings.TrimSpace(*pin) == "",
+		},
+		Decoy: config.DecoyConfig{
+			Enabled:    true,
+			StatusCode: 200,
 		},
 	}
 
@@ -264,9 +289,184 @@ func cmdInitNode(args []string) error {
 		return err
 	}
 
+	if cfg.Listen != "" {
+		_, certPin, err := tpcrypto.EnsureHubCertificate(cfg.TLS)
+		if err != nil {
+			return err
+		}
+		_, port := splitHostPortDefault(cfg.Listen, "2067")
+		fmt.Println("============================================================")
+		fmt.Printf("  Foreign Node %q Initialized in DIRECT Mode!\n", cfg.NodeID)
+		fmt.Println("============================================================")
+		fmt.Printf("  Listen    : %s\n", cfg.Listen)
+		fmt.Printf("  Transport : %s\n", cfg.Transport)
+		fmt.Printf("  Token     : %s\n", cfg.Token)
+		fmt.Printf("  Cert Pin  : %s\n", certPin)
+		fmt.Println("------------------------------------------------------------")
+		fmt.Println("  Run this command on your IRAN Hub to connect to this server:")
+		fmt.Println()
+		fmt.Printf("  tunnelplus peer add -c /etc/tunnelplus/config.yaml --id %s --addr %s:%s --transport %s --token %s --pin %s --sni %s --pool %d\n",
+			cfg.NodeID, *publicIP, port, cfg.Transport, cfg.Token, certPin, cfg.TLS.SNI, cfg.PoolSize)
+		fmt.Println("============================================================")
+		return nil
+	}
+
 	fmt.Printf("Foreign Node %q configured at %s (hub=%s, transport=%s, pool=%d)\n",
 		cfg.NodeID, *cfgPath, cfg.HubAddr, cfg.Transport, cfg.PoolSize)
 	return nil
+}
+
+func cmdPeer(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: tunnelplus peer <add|remove|list> [flags]")
+	}
+	action := args[0]
+	rest := args[1:]
+
+	switch action {
+	case "add":
+		fs := flag.NewFlagSet("peer add", flag.ExitOnError)
+		cfgPath := fs.String("c", "/etc/tunnelplus/config.yaml", "Path to hub config.yaml")
+		nodeID := fs.String("id", "", "Unique Foreign Node ID (e.g., nth-1, de-1)")
+		addr := fs.String("addr", "", "Foreign server address (FOREIGN_IP:PORT)")
+		tr := fs.String("transport", "", "Transport: tcp-mux | wss-mux | tls-mux | quic (defaults to hub transport)")
+		wsPath := fs.String("ws-path", "", "WebSocket path (for wss-mux)")
+		token := fs.String("token", "", "Shared token (defaults to hub token)")
+		pin := fs.String("pin", "", "Foreign server TLS SHA-256 cert pin")
+		sni := fs.String("sni", "", "TLS SNI")
+		pool := fs.Int("pool", 4, "Connection pool size (1-32)")
+		apiAddr := fs.String("api", "", "Admin API address for live reload")
+		noReload := fs.Bool("no-reload", false, "Do not trigger live reload after saving")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*nodeID) == "" || strings.TrimSpace(*addr) == "" {
+			return fmt.Errorf("--id and --addr are required (e.g., --id nth-1 --addr 1.2.3.4:2067)")
+		}
+
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			return err
+		}
+		if cfg.Mode != config.ModeHub {
+			return fmt.Errorf("peer commands can only modify a hub config")
+		}
+
+		peer := config.PeerConfig{
+			NodeID:    strings.TrimSpace(*nodeID),
+			Addr:      strings.TrimSpace(*addr),
+			Transport: strings.TrimSpace(*tr),
+			WSPath:    strings.TrimSpace(*wsPath),
+			Token:     strings.TrimSpace(*token),
+			PoolSize:  *pool,
+			TLS: config.TLSConfig{
+				SNI:                strings.TrimSpace(*sni),
+				CertPin:            strings.TrimSpace(*pin),
+				InsecureSkipVerify: strings.TrimSpace(*pin) == "",
+			},
+		}
+
+		replaced := false
+		for i, existing := range cfg.Peers {
+			if existing.NodeID == peer.NodeID {
+				cfg.Peers[i] = peer
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			cfg.Peers = append(cfg.Peers, peer)
+		}
+
+		if err := config.Save(*cfgPath, cfg); err != nil {
+			return err
+		}
+		fmt.Printf("Saved direct peer %q -> %s (pool=%d)\n", peer.NodeID, peer.Addr, peer.PoolSize)
+
+		if !*noReload {
+			targetAPI := *apiAddr
+			if targetAPI == "" {
+				targetAPI = cfg.AdminAPI
+			}
+			if targetAPI != "" {
+				if n, rerr := triggerReload(targetAPI); rerr == nil {
+					fmt.Printf("Live hub reloaded successfully (%d active listeners).\n", n)
+				}
+			}
+		}
+		return nil
+
+	case "remove", "rm", "del":
+		fs := flag.NewFlagSet("peer remove", flag.ExitOnError)
+		cfgPath := fs.String("c", "/etc/tunnelplus/config.yaml", "Path to hub config.yaml")
+		nodeID := fs.String("id", "", "Foreign Node ID to remove")
+		apiAddr := fs.String("api", "", "Admin API address")
+		noReload := fs.Bool("no-reload", false, "Do not trigger live reload after saving")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*nodeID) == "" {
+			return fmt.Errorf("--id is required")
+		}
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			return err
+		}
+		kept := make([]config.PeerConfig, 0, len(cfg.Peers))
+		found := false
+		for _, p := range cfg.Peers {
+			if p.NodeID == *nodeID {
+				found = true
+				continue
+			}
+			kept = append(kept, p)
+		}
+		if !found {
+			return fmt.Errorf("peer %q not found", *nodeID)
+		}
+		cfg.Peers = kept
+		if err := config.Save(*cfgPath, cfg); err != nil {
+			return err
+		}
+		fmt.Printf("Removed direct peer %q.\n", *nodeID)
+		if !*noReload {
+			targetAPI := *apiAddr
+			if targetAPI == "" {
+				targetAPI = cfg.AdminAPI
+			}
+			if targetAPI != "" {
+				if n, rerr := triggerReload(targetAPI); rerr == nil {
+					fmt.Printf("Live hub reloaded successfully (%d active listeners).\n", n)
+				}
+			}
+		}
+		return nil
+
+	case "list", "ls":
+		fs := flag.NewFlagSet("peer list", flag.ExitOnError)
+		cfgPath := fs.String("c", "/etc/tunnelplus/config.yaml", "Path to hub config.yaml")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			return err
+		}
+		if len(cfg.Peers) == 0 {
+			fmt.Println("No direct-mode foreign peers configured.")
+			return nil
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "NODE ID\tFOREIGN ADDR\tTRANSPORT\tPOOL")
+		for _, p := range cfg.Peers {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%d\n", p.NodeID, p.Addr, p.Transport, p.PoolSize)
+		}
+		_ = tw.Flush()
+		return nil
+
+	default:
+		return fmt.Errorf("unknown peer subcommand %q (expected add, remove, or list)", action)
+	}
 }
 
 func cmdRoute(args []string) error {

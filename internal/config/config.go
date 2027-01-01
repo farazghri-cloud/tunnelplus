@@ -50,6 +50,7 @@ type Config struct {
 	Decoy        DecoyConfig   `yaml:"decoy,omitempty"`
 	AllowedNodes []string      `yaml:"allowed_nodes,omitempty"`
 	PingInterval Duration      `yaml:"ping_interval,omitempty"`
+	Peers        []PeerConfig  `yaml:"peers,omitempty"`
 	Routes       []RouteConfig `yaml:"routes,omitempty"`
 
 	// Node-specific settings (Foreign server)
@@ -61,6 +62,17 @@ type Config struct {
 
 	// Common forwarding timeouts
 	UDPTimeout Duration `yaml:"udp_timeout,omitempty"`
+}
+
+// PeerConfig configures an outbound Direct-Mode connection from the Iran Hub to a Foreign Server.
+type PeerConfig struct {
+	NodeID    string    `yaml:"node_id"`
+	Addr      string    `yaml:"addr"`
+	Transport string    `yaml:"transport,omitempty"`
+	WSPath    string    `yaml:"ws_path,omitempty"`
+	Token     string    `yaml:"token,omitempty"`
+	PoolSize  int       `yaml:"pool_size,omitempty"`
+	TLS       TLSConfig `yaml:"tls,omitempty"`
 }
 
 // TLSConfig controls TLS 1.3 certificates and pinning.
@@ -188,7 +200,7 @@ func (c *Config) ApplyDefaults() {
 
 	switch c.Mode {
 	case ModeHub:
-		if c.Listen == "" {
+		if c.Listen == "" && len(c.Peers) == 0 {
 			c.Listen = "0.0.0.0:443"
 		}
 		if c.AdminAPI == "" {
@@ -197,6 +209,12 @@ func (c *Config) ApplyDefaults() {
 		if c.PingInterval.Duration <= 0 {
 			c.PingInterval.Duration = 10 * time.Second
 		}
+		if c.ReconnectMin.Duration <= 0 {
+			c.ReconnectMin.Duration = 1 * time.Second
+		}
+		if c.ReconnectMax.Duration <= 0 {
+			c.ReconnectMax.Duration = 15 * time.Second
+		}
 		if c.TLS.CertFile == "" {
 			c.TLS.CertFile = "/etc/tunnelplus/certs/server.crt"
 		}
@@ -204,13 +222,33 @@ func (c *Config) ApplyDefaults() {
 			c.TLS.KeyFile = "/etc/tunnelplus/certs/server.key"
 		}
 		if c.TLS.SNI == "" {
-			c.TLS.SNI = "www.cloudflare.com"
+			c.TLS.SNI = "aparat.com"
 		}
 		if c.Decoy.StatusCode == 0 {
 			c.Decoy.StatusCode = 200
 		}
 		if c.Decoy.Body == "" {
 			c.Decoy.Body = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Service Online</title></head><body><h1>200 OK</h1><p>Edge node operational.</p></body></html>"
+		}
+		for i := range c.Peers {
+			if c.Peers[i].Transport == "" {
+				c.Peers[i].Transport = c.Transport
+			}
+			if c.Peers[i].WSPath == "" {
+				c.Peers[i].WSPath = c.WSPath
+			}
+			if c.Peers[i].Token == "" {
+				c.Peers[i].Token = c.Token
+			}
+			if c.Peers[i].PoolSize <= 0 {
+				c.Peers[i].PoolSize = 4
+			}
+			if c.Peers[i].PoolSize > 32 {
+				c.Peers[i].PoolSize = 32
+			}
+			if c.Peers[i].TLS.SNI == "" {
+				c.Peers[i].TLS.SNI = c.TLS.SNI
+			}
 		}
 		for i := range c.Routes {
 			if c.Routes[i].Protocol == "" {
@@ -236,8 +274,20 @@ func (c *Config) ApplyDefaults() {
 		if c.ReconnectMax.Duration <= 0 {
 			c.ReconnectMax.Duration = 15 * time.Second
 		}
+		if c.TLS.CertFile == "" {
+			c.TLS.CertFile = "/etc/tunnelplus/certs/server.crt"
+		}
+		if c.TLS.KeyFile == "" {
+			c.TLS.KeyFile = "/etc/tunnelplus/certs/server.key"
+		}
 		if c.TLS.SNI == "" {
-			c.TLS.SNI = "www.cloudflare.com"
+			c.TLS.SNI = "aparat.com"
+		}
+		if c.Decoy.StatusCode == 0 {
+			c.Decoy.StatusCode = 200
+		}
+		if c.Decoy.Body == "" {
+			c.Decoy.Body = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Service Online</title></head><body><h1>200 OK</h1></body></html>"
 		}
 	}
 }
@@ -257,8 +307,23 @@ func (c *Config) Validate() error {
 	}
 
 	if c.Mode == ModeHub {
-		if _, _, err := net.SplitHostPort(c.Listen); err != nil {
-			return fmt.Errorf("invalid hub listen address %q: %w", c.Listen, err)
+		if c.Listen != "" {
+			if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+				return fmt.Errorf("invalid hub listen address %q: %w", c.Listen, err)
+			}
+		}
+		seenPeers := make(map[string]struct{})
+		for _, p := range c.Peers {
+			if !ValidateNodeID(p.NodeID) {
+				return fmt.Errorf("invalid peer node_id %q", p.NodeID)
+			}
+			if _, dup := seenPeers[p.NodeID]; dup {
+				return fmt.Errorf("duplicate peer node_id %q", p.NodeID)
+			}
+			seenPeers[p.NodeID] = struct{}{}
+			if _, _, err := net.SplitHostPort(p.Addr); err != nil {
+				return fmt.Errorf("invalid peer %q addr %q: %w", p.NodeID, p.Addr, err)
+			}
 		}
 		if _, err := c.ExpandRoutes(); err != nil {
 			return err
@@ -269,8 +334,18 @@ func (c *Config) Validate() error {
 		if !ValidateNodeID(c.NodeID) {
 			return fmt.Errorf("invalid node_id %q (allowed: 1-64 chars of [a-zA-Z0-9._-])", c.NodeID)
 		}
-		if _, _, err := net.SplitHostPort(c.HubAddr); err != nil {
-			return fmt.Errorf("invalid hub_addr %q: %w", c.HubAddr, err)
+		if c.Listen == "" && c.HubAddr == "" {
+			return errors.New("node config must set either hub_addr (reverse mode) or listen (direct mode)")
+		}
+		if c.HubAddr != "" {
+			if _, _, err := net.SplitHostPort(c.HubAddr); err != nil {
+				return fmt.Errorf("invalid hub_addr %q: %w", c.HubAddr, err)
+			}
+		}
+		if c.Listen != "" {
+			if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+				return fmt.Errorf("invalid node listen address %q: %w", c.Listen, err)
+			}
 		}
 	}
 

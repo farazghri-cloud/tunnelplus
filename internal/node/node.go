@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/farazghri-cloud/tunnelplus/internal/config"
+	tpcrypto "github.com/farazghri-cloud/tunnelplus/internal/crypto"
 	"github.com/farazghri-cloud/tunnelplus/internal/protocol"
 	"github.com/farazghri-cloud/tunnelplus/internal/transport"
 )
@@ -39,9 +40,13 @@ func (n *Node) ActiveSessions() int64 {
 	return n.activeConns.Load()
 }
 
-// Run spawns pool_size independent tunnel workers and blocks until ctx is cancelled.
+// Run starts the Foreign Node in either Direct mode (listening for Iran Hub connections)
+// or Reverse mode (spawning pool_size outbound workers to the Iran Hub).
 func (n *Node) Run(ctx context.Context) error {
-	log.Printf("[node/%s] starting (hub=%s, transport=%s, pool_size=%d)",
+	if n.cfg.Listen != "" {
+		return n.runDirectServer(ctx)
+	}
+	log.Printf("[node/%s] starting reverse mode (hub=%s, transport=%s, pool_size=%d)",
 		n.cfg.NodeID, n.cfg.HubAddr, n.cfg.Transport, n.cfg.PoolSize)
 
 	var wg sync.WaitGroup
@@ -55,6 +60,35 @@ func (n *Node) Run(ctx context.Context) error {
 
 	wg.Wait()
 	return nil
+}
+
+func (n *Node) runDirectServer(ctx context.Context) error {
+	cert, pin, err := tpcrypto.EnsureHubCertificate(n.cfg.TLS)
+	if err != nil {
+		return err
+	}
+
+	srv, err := transport.NewServer(n.cfg, cert, nil, func(acc transport.AcceptedSession) {
+		active := n.activeConns.Add(1)
+		log.Printf("[node/%s] direct hub connected (slot=%d, remote=%s, active_pool=%d)",
+			n.cfg.NodeID, acc.Info.PoolSlot, acc.Session.RemoteAddr(), active)
+		go func() {
+			serveErr := n.serveSession(ctx, acc.Session)
+			_ = acc.Session.Close()
+			rem := n.activeConns.Add(-1)
+			if ctx.Err() == nil {
+				log.Printf("[node/%s] direct hub slot=%d disconnected: %v (active_pool=%d)",
+					n.cfg.NodeID, acc.Info.PoolSlot, serveErr, rem)
+			}
+		}()
+	})
+	if err != nil {
+		return err
+	}
+
+	log.Printf("[node/%s] listening in DIRECT mode on %s (transport=%s, cert_pin=%s)",
+		n.cfg.NodeID, srv.Addr(), n.cfg.Transport, pin)
+	return srv.Serve(ctx)
 }
 
 func (n *Node) runWorker(ctx context.Context, slot uint16) {

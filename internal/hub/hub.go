@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"net"
 	"net/http"
 	"sort"
@@ -170,7 +171,13 @@ type activeListener struct {
 	closer  io.Closer
 }
 
-// Hub is the Iran-side tunnel server accepting 1..N Foreign Nodes and forwarding ports to them.
+type activePeer struct {
+	sig    string
+	cancel context.CancelFunc
+}
+
+// Hub is the Iran-side tunnel server accepting 1..N Foreign Nodes (reverse mode)
+// and/or dialing 1..N Foreign Nodes outbound (direct mode) and forwarding ports to them.
 type Hub struct {
 	version    string
 	configPath string
@@ -194,6 +201,9 @@ type Hub struct {
 
 	listenersMu sync.Mutex
 	listeners   map[string]*activeListener
+
+	peersMu sync.Mutex
+	peers   map[string]*activePeer
 
 	runCtx    context.Context
 	runCancel context.CancelFunc
@@ -220,6 +230,7 @@ func New(cfg *config.Config, configPath, version string) (*Hub, error) {
 		nodes:      make(map[string]*nodeEntry),
 		routeRR:    make(map[string]*atomic.Uint64),
 		listeners:  make(map[string]*activeListener),
+		peers:      make(map[string]*activePeer),
 	}
 	return h, nil
 }
@@ -237,7 +248,8 @@ func (h *Hub) ListenAddr() string {
 	return h.srv.Addr()
 }
 
-// Start initializes the transport server, port-forwarding listeners, admin API, and health pinger.
+// Start initializes the transport server (if reverse listen is set), direct outbound peers,
+// port-forwarding listeners, admin API, and health pinger.
 func (h *Hub) Start(ctx context.Context) error {
 	h.runCtx, h.runCancel = context.WithCancel(ctx)
 
@@ -245,22 +257,30 @@ func (h *Hub) Start(ctx context.Context) error {
 	cfg := h.cfg
 	h.cfgMu.RUnlock()
 
-	srv, err := transport.NewServer(cfg, h.cert, h.isNodeAllowed, h.onAcceptedSession)
-	if err != nil {
-		return err
+	if cfg.Listen != "" {
+		srv, err := transport.NewServer(cfg, h.cert, h.isNodeAllowed, h.onAcceptedSession)
+		if err != nil {
+			return err
+		}
+		h.srv = srv
 	}
-	h.srv = srv
 
 	mappings, err := cfg.ExpandRoutes()
 	if err != nil {
-		_ = srv.Close()
+		if h.srv != nil {
+			_ = h.srv.Close()
+		}
 		return err
 	}
 	if err := h.ReconcileRoutes(mappings); err != nil {
-		_ = srv.Close()
+		if h.srv != nil {
+			_ = h.srv.Close()
+		}
 		h.stopAllListeners()
 		return err
 	}
+
+	h.ReconcilePeers(cfg.Peers)
 
 	if cfg.AdminAPI != "" {
 		if err := h.startAdminAPI(cfg.AdminAPI); err != nil {
@@ -270,8 +290,12 @@ func (h *Hub) Start(ctx context.Context) error {
 
 	go h.pingLoop(h.runCtx)
 
-	log.Printf("[hub] started on %s (transport=%s, cert_pin=%s, listeners=%d)",
-		h.srv.Addr(), cfg.Transport, h.certPin, len(mappings))
+	listenInfo := "direct-only"
+	if h.srv != nil {
+		listenInfo = h.srv.Addr()
+	}
+	log.Printf("[hub] started (listen=%s, transport=%s, peers=%d, listeners=%d)",
+		listenInfo, cfg.Transport, len(cfg.Peers), len(mappings))
 	return nil
 }
 
@@ -280,16 +304,22 @@ func (h *Hub) Serve(ctx context.Context) error {
 	if err := h.Start(ctx); err != nil {
 		return err
 	}
-	err := h.srv.Serve(h.runCtx)
+	var err error
+	if h.srv != nil {
+		err = h.srv.Serve(h.runCtx)
+	} else {
+		<-h.runCtx.Done()
+	}
 	h.Close()
 	return err
 }
 
-// Close shuts down the hub, all listeners, admin API, and node sessions.
+// Close shuts down the hub, all listeners, peer dialers, admin API, and node sessions.
 func (h *Hub) Close() {
 	if h.runCancel != nil {
 		h.runCancel()
 	}
+	h.stopAllPeers()
 	if h.srv != nil {
 		_ = h.srv.Close()
 	}
@@ -334,13 +364,161 @@ func (h *Hub) ReloadFromDisk() (int, error) {
 
 	h.cfgMu.Lock()
 	h.cfg.Routes = newCfg.Routes
+	h.cfg.Peers = newCfg.Peers
 	h.cfg.AllowedNodes = newCfg.AllowedNodes
 	h.cfg.UDPTimeout = newCfg.UDPTimeout
 	h.allowed = makeAllowedSet(newCfg.AllowedNodes)
 	h.cfgMu.Unlock()
 
-	log.Printf("[hub] hot-reloaded config (%d active listeners)", len(mappings))
+	h.ReconcilePeers(newCfg.Peers)
+
+	log.Printf("[hub] hot-reloaded config (%d active listeners, %d direct peers)", len(mappings), len(newCfg.Peers))
 	return len(mappings), nil
+}
+
+// ReconcilePeers starts, updates, or stops outbound direct-mode Foreign peer dialers with zero downtime.
+func (h *Hub) ReconcilePeers(peers []config.PeerConfig) {
+	h.peersMu.Lock()
+	defer h.peersMu.Unlock()
+
+	desired := make(map[string]config.PeerConfig, len(peers))
+	for _, p := range peers {
+		desired[p.NodeID] = p
+	}
+
+	for id, ap := range h.peers {
+		if _, exists := desired[id]; !exists {
+			ap.cancel()
+			delete(h.peers, id)
+			log.Printf("[hub] stopped direct peer %q", id)
+		}
+	}
+
+	for id, p := range desired {
+		sig := fmt.Sprintf("%s|%s|%s|%s|%d|%s|%s|%v",
+			p.Addr, p.Transport, p.WSPath, p.Token, p.PoolSize, p.TLS.SNI, p.TLS.CertPin, p.TLS.InsecureSkipVerify)
+		if existing, exists := h.peers[id]; exists {
+			if existing.sig == sig {
+				continue
+			}
+			existing.cancel()
+			delete(h.peers, id)
+		}
+		pCtx, pCancel := context.WithCancel(h.runCtx)
+		h.peers[id] = &activePeer{sig: sig, cancel: pCancel}
+		h.startDirectPeer(pCtx, p)
+	}
+}
+
+func (h *Hub) stopAllPeers() {
+	h.peersMu.Lock()
+	defer h.peersMu.Unlock()
+	for id, ap := range h.peers {
+		ap.cancel()
+		delete(h.peers, id)
+	}
+}
+
+func (h *Hub) startDirectPeer(ctx context.Context, p config.PeerConfig) {
+	poolSize := p.PoolSize
+	if poolSize <= 0 {
+		poolSize = 4
+	}
+	h.cfgMu.RLock()
+	minBackoff := h.cfg.ReconnectMin.Duration
+	maxBackoff := h.cfg.ReconnectMax.Duration
+	h.cfgMu.RUnlock()
+	if minBackoff <= 0 {
+		minBackoff = time.Second
+	}
+	if maxBackoff < minBackoff {
+		maxBackoff = 15 * time.Second
+	}
+
+	dialCfg := &config.Config{
+		Mode:      config.ModeNode,
+		NodeID:    p.NodeID,
+		HubAddr:   p.Addr,
+		Transport: p.Transport,
+		WSPath:    p.WSPath,
+		Token:     p.Token,
+		PoolSize:  poolSize,
+		TLS:       p.TLS,
+	}
+	if dialCfg.TLS.CertPin == "" {
+		dialCfg.TLS.InsecureSkipVerify = true
+	}
+
+	log.Printf("[hub] starting direct outbound peer %q -> %s (transport=%s, pool=%d)",
+		p.NodeID, p.Addr, p.Transport, poolSize)
+
+	for slot := 0; slot < poolSize; slot++ {
+		go func(poolSlot uint16) {
+			if poolSlot > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Duration(poolSlot) * 150 * time.Millisecond):
+				}
+			}
+			backoff := minBackoff
+			for {
+				if ctx.Err() != nil {
+					return
+				}
+				sess, err := transport.Dial(ctx, dialCfg, poolSlot)
+				if err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					log.Printf("[hub/direct/%s] slot #%d dial %s failed: %v (retry in %s)",
+						p.NodeID, poolSlot, p.Addr, err, backoff)
+					jitter := time.Duration(rand.Int63n(int64(backoff/4 + 1)))
+					t := time.NewTimer(backoff + jitter)
+					select {
+					case <-ctx.Done():
+						t.Stop()
+						return
+					case <-t.C:
+					}
+					backoff *= 2
+					if backoff > maxBackoff {
+						backoff = maxBackoff
+					}
+					continue
+				}
+
+				backoff = minBackoff
+				h.onAcceptedSession(transport.AcceptedSession{
+					Info: protocol.HandshakeInfo{
+						NodeID:   p.NodeID,
+						PoolSlot: poolSlot,
+						SentAt:   time.Now(),
+					},
+					Session: sess,
+				})
+
+				select {
+				case <-ctx.Done():
+					_ = sess.Close()
+					return
+				case <-sess.Done():
+					_ = sess.Close()
+					if ctx.Err() != nil {
+						return
+					}
+					log.Printf("[hub/direct/%s] slot #%d disconnected, reconnecting...", p.NodeID, poolSlot)
+					t := time.NewTimer(minBackoff)
+					select {
+					case <-ctx.Done():
+						t.Stop()
+						return
+					case <-t.C:
+					}
+				}
+			}
+		}(uint16(slot))
+	}
 }
 
 // ReconcileRoutes updates active TCP/UDP forwarding listeners without dropping unchanged ones.

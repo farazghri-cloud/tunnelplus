@@ -109,23 +109,67 @@ setup_iran_hub() {
 setup_foreign_node() {
     clear
     echo -e "${CYAN}${BOLD}=== Setup Foreign Server (Node) ===${NC}"
-    local node_id hub_addr transport ws_path token pin sni pool
+    echo "Select Connection Direction:"
+    echo -e "  ${GREEN}1)${NC} Direct Mode  — Iran connects TO this Foreign server ${YELLOW}(Recommended for Iran Datacenters!)${NC}"
+    echo -e "  ${GREEN}2)${NC} Reverse Mode — This Foreign server connects TO Iran Hub"
+    local dir_choice
+    read -rp "Choice [1-2, default 1]: " dir_choice
 
-    read -rp "Unique Foreign Server ID (e.g. de-1, nl-1, fi-1) [default de-1]: " node_id
+    local node_id transport ws_path token pin sni pool
+    read -rp "Unique Foreign Server ID (e.g. de-1, nl-1, nth-1) [default de-1]: " node_id
     node_id="${node_id:-de-1}"
+    transport="$(choose_transport)"
+    ws_path="/api/v2/stream"
+    if [[ "${transport}" == "wss-mux" ]]; then
+        read -rp "WebSocket path [default /api/v2/stream]: " ws_path
+        ws_path="${ws_path:-/api/v2/stream}"
+    fi
 
+    if [[ "${dir_choice:-1}" == "1" ]]; then
+        local listen_port pub_ip
+        read -rp "Tunnel listen port on THIS Foreign server [default 2067]: " listen_port
+        listen_port="${listen_port:-2067}"
+        read -rp "TLS SNI [default aparat.com]: " sni
+        sni="${sni:-aparat.com}"
+        read -rp "Shared Secret Token (leave blank to auto-generate): " token
+        pub_ip="$(detect_public_ip)"
+        read -rp "THIS Foreign server public IP [detected: ${pub_ip}]: " input_ip
+        pub_ip="${input_ip:-${pub_ip}}"
+
+        local cmd=(
+            "${BIN}" init-node
+            -c "${CONFIG_FILE}"
+            --id "${node_id}"
+            --listen "0.0.0.0:${listen_port}"
+            --transport "${transport}"
+            --ws-path "${ws_path}"
+            --sni "${sni}"
+            --public-ip "${pub_ip}"
+        )
+        if [[ -n "${token}" ]]; then
+            cmd+=(--token "${token}")
+        fi
+        "${cmd[@]}"
+        systemctl enable --now tunnelplus
+        systemctl restart tunnelplus
+        sleep 1
+        if systemctl is-active --quiet tunnelplus; then
+            echo -e "\n${GREEN}[OK] Foreign Node '${node_id}' is listening in DIRECT mode on 0.0.0.0:${listen_port}!${NC}"
+            echo -e "${YELLOW}Next step:${NC} Copy the 'tunnelplus peer add ...' command above and run it on your IRAN server!"
+        else
+            echo -e "\n${RED}[ERROR] Node failed to start! Logs:${NC}"
+            journalctl -u tunnelplus -n 20 --no-pager
+        fi
+        pause
+        return
+    fi
+
+    local hub_addr
     read -rp "Iran Hub Address (IRAN_IP:PORT, e.g. 1.2.3.4:443): " hub_addr
     if [[ -z "${hub_addr}" ]]; then
         echo -e "${RED}Hub address is required!${NC}"
         pause
         return
-    fi
-
-    transport="$(choose_transport)"
-    ws_path="/api/v2/stream"
-    if [[ "${transport}" == "wss-mux" ]]; then
-        read -rp "WebSocket path (must match Hub) [default /api/v2/stream]: " ws_path
-        ws_path="${ws_path:-/api/v2/stream}"
     fi
 
     read -rp "Shared Secret Token (from Iran Hub): " token
@@ -136,8 +180,8 @@ setup_foreign_node() {
     fi
 
     read -rp "Hub TLS Cert SHA-256 Pin (recommended, leave blank to skip pinning): " pin
-    read -rp "TLS SNI (must match Hub) [default www.cloudflare.com]: " sni
-    sni="${sni:-www.cloudflare.com}"
+    read -rp "TLS SNI (must match Hub) [default aparat.com]: " sni
+    sni="${sni:-aparat.com}"
     read -rp "Connection Pool Size (parallel channels, 1-32) [default 4]: " pool
     pool="${pool:-4}"
 
@@ -167,6 +211,56 @@ setup_foreign_node() {
         journalctl -u tunnelplus -n 20 --no-pager
     fi
     pause
+}
+
+manage_peers_menu() {
+    clear
+    echo -e "${CYAN}${BOLD}=== Direct-Mode Foreign Peers (Iran -> Foreign) ===${NC}"
+    if [[ "$(current_mode)" != "hub" ]]; then
+        echo -e "${RED}This server is not configured as an Iran Hub.${NC}"
+        pause
+        return
+    fi
+    "${BIN}" peer list -c "${CONFIG_FILE}" || true
+    echo ""
+    echo "  1) Add / Update Foreign Server Peer (Direct Mode)"
+    echo "  2) Remove Foreign Server Peer"
+    echo "  0) Back"
+    local c
+    read -rp "Choice: " c
+    case "${c}" in
+        1)
+            local node_id addr tr token pin sni pool
+            read -rp "Foreign Node ID (e.g. nth-1, de-1): " node_id
+            read -rp "Foreign Server Address (FOREIGN_IP:PORT): " addr
+            tr="$(choose_transport)"
+            read -rp "Token (from Foreign server): " token
+            read -rp "Foreign Cert Pin (optional for tcp-mux): " pin
+            read -rp "SNI [default aparat.com]: " sni
+            sni="${sni:-aparat.com}"
+            read -rp "Pool Size [default 4]: " pool
+            pool="${pool:-4}"
+            local cmd=(
+                "${BIN}" peer add -c "${CONFIG_FILE}"
+                --id "${node_id}" --addr "${addr}" --transport "${tr}"
+                --token "${token}" --sni "${sni}" --pool "${pool}"
+            )
+            if [[ -n "${pin}" ]]; then
+                cmd+=(--pin "${pin}")
+            fi
+            "${cmd[@]}"
+            pause
+            ;;
+        2)
+            local node_id
+            read -rp "Foreign Node ID to remove: " node_id
+            if [[ -n "${node_id}" ]]; then
+                "${BIN}" peer remove -c "${CONFIG_FILE}" --id "${node_id}"
+            fi
+            pause
+            ;;
+        *) ;;
+    esac
 }
 
 add_route_menu() {
@@ -341,7 +435,8 @@ while true; do
     echo -e "  ${BLUE}4)${NC} List Port Forwarding Rules"
     echo -e "  ${BLUE}5)${NC} Remove Port Forwarding Rule"
     echo -e "  ${BLUE}6)${NC} Live Status Dashboard (Connected Nodes, RTT, Ports, Traffic)"
-    echo -e "  ${BLUE}7)${NC} Print One-Line Join Command for a Foreign Server"
+    echo -e "  ${BLUE}7)${NC} Print One-Line Join Command (Reverse Mode)"
+    echo -e "  ${BLUE}12)${NC} Manage Direct-Mode Foreign Peers (Iran -> Foreign)"
     echo -e "────────────────────────────────────────────────────────────"
     echo -e "  ${YELLOW}8)${NC} Optimize Ubuntu Kernel (BBR + High-Speed Sysctl)"
     echo -e "  ${YELLOW}9)${NC} Service Controls & Live Logs"
@@ -349,7 +444,7 @@ while true; do
     echo -e "  ${RED}11)${NC} Uninstall TunnelPlus"
     echo -e "  ${NC}0)${NC} Exit"
     echo -e "────────────────────────────────────────────────────────────"
-    read -rp "Select an option [0-11]: " choice
+    read -rp "Select an option [0-12]: " choice
 
     case "${choice}" in
         1) setup_iran_hub ;;
@@ -368,6 +463,7 @@ while true; do
                 bash <(curl -fsSL "${INSTALLER_URL}") --uninstall
             fi
             ;;
+        12) manage_peers_menu ;;
         0) exit 0 ;;
         *) echo -e "${RED}Invalid choice.${NC}"; sleep 1 ;;
     esac

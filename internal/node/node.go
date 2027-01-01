@@ -17,6 +17,7 @@ import (
 
 	"github.com/farazghri-cloud/tunnelplus/internal/config"
 	tpcrypto "github.com/farazghri-cloud/tunnelplus/internal/crypto"
+	"github.com/farazghri-cloud/tunnelplus/internal/kernel"
 	"github.com/farazghri-cloud/tunnelplus/internal/protocol"
 	"github.com/farazghri-cloud/tunnelplus/internal/transport"
 )
@@ -303,8 +304,69 @@ func (n *Node) runDirectLoop(ctx context.Context) error {
 		}
 	}
 
+	// Auto-restore any persisted Layer-3 kernel tunnels on startup
+	n.cfgMu.RLock()
+	savedKernels := append([]config.KernelTunnelConfig(nil), n.cfg.NodeKernels...)
+	n.cfgMu.RUnlock()
+	for _, kt := range savedKernels {
+		if err := kernel.Apply(kt); err != nil {
+			log.Printf("[node/%s] warning: failed to restore kernel tunnel %s (%s): %v", n.cfg.NodeID, kt.ID, kt.Method, err)
+		} else {
+			log.Printf("[node/%s] restored kernel tunnel %s (%s slot=%d)", n.cfg.NodeID, kt.ID, kt.Method, kt.Slot)
+		}
+	}
+
 	<-ctx.Done()
 	n.stopAllDirectServersLocked()
+	return nil
+}
+
+// ApplyKernelTunnel configures a Linux kernel direct tunnel (GRE/IPIP/FOU-GRE/GUE-IPIP) on this Foreign Node.
+func (n *Node) ApplyKernelTunnel(kt config.KernelTunnelConfig, persist bool) error {
+	kt.Role = "foreign"
+	if err := kernel.Apply(kt); err != nil {
+		return err
+	}
+	if !persist {
+		return nil
+	}
+	n.cfgMu.Lock()
+	defer n.cfgMu.Unlock()
+	replaced := false
+	for i, existing := range n.cfg.NodeKernels {
+		if existing.Slot == kt.Slot {
+			n.cfg.NodeKernels[i] = kt
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		n.cfg.NodeKernels = append(n.cfg.NodeKernels, kt)
+	}
+	if n.configPath != "" {
+		return config.Save(n.configPath, n.cfg)
+	}
+	return nil
+}
+
+// RemoveKernelTunnel tears down a Linux kernel direct tunnel on this Foreign Node.
+func (n *Node) RemoveKernelTunnel(slot int, fouPort int, persist bool) error {
+	_ = kernel.Remove(slot, fouPort)
+	if !persist {
+		return nil
+	}
+	n.cfgMu.Lock()
+	defer n.cfgMu.Unlock()
+	kept := make([]config.KernelTunnelConfig, 0, len(n.cfg.NodeKernels))
+	for _, existing := range n.cfg.NodeKernels {
+		if existing.Slot != slot {
+			kept = append(kept, existing)
+		}
+	}
+	n.cfg.NodeKernels = kept
+	if n.configPath != "" {
+		return config.Save(n.configPath, n.cfg)
+	}
 	return nil
 }
 

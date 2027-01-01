@@ -21,6 +21,7 @@ import (
 
 	"github.com/farazghri-cloud/tunnelplus/internal/config"
 	tpcrypto "github.com/farazghri-cloud/tunnelplus/internal/crypto"
+	"github.com/farazghri-cloud/tunnelplus/internal/kernel"
 	"github.com/farazghri-cloud/tunnelplus/internal/protocol"
 	"github.com/farazghri-cloud/tunnelplus/internal/transport"
 )
@@ -377,6 +378,13 @@ func (h *Hub) PeersAndRoutes() ([]config.PeerConfig, []config.RouteConfig) {
 	return peers, routes
 }
 
+// KernelTunnels returns a thread-safe copy of configured Iran-side kernel direct tunnels.
+func (h *Hub) KernelTunnels() []config.KernelTunnelConfig {
+	h.cfgMu.RLock()
+	defer h.cfgMu.RUnlock()
+	return append([]config.KernelTunnelConfig(nil), h.cfg.KernelTunnels...)
+}
+
 // ListenAddr returns the bound transport listener address (useful when listening on :0 in tests).
 func (h *Hub) ListenAddr() string {
 	if h.srv == nil {
@@ -418,6 +426,15 @@ func (h *Hub) Start(ctx context.Context) error {
 	}
 
 	h.ReconcilePeers(cfg.Peers)
+
+	// Auto-restore persisted Layer-3 kernel tunnels (GRE / IPIP / FOU-GRE / GUE-IPIP) across reboots
+	for _, kt := range cfg.KernelTunnels {
+		if kerr := kernel.Apply(kt); kerr != nil {
+			log.Printf("[hub] warning: failed to restore kernel tunnel %s (%s): %v", kt.ID, kt.Method, kerr)
+		} else {
+			log.Printf("[hub] restored kernel tunnel %s (%s slot=%d -> %s)", kt.ID, kt.Method, kt.Slot, kt.RemoteIP)
+		}
+	}
 
 	if cfg.AdminAPI != "" {
 		if err := h.startAdminAPI(cfg.AdminAPI); err != nil {
@@ -502,6 +519,7 @@ func (h *Hub) ReloadFromDisk() (int, error) {
 	h.cfgMu.Lock()
 	h.cfg.Routes = newCfg.Routes
 	h.cfg.Peers = newCfg.Peers
+	h.cfg.KernelTunnels = newCfg.KernelTunnels
 	h.cfg.AllowedNodes = newCfg.AllowedNodes
 	h.cfg.UDPTimeout = newCfg.UDPTimeout
 	h.allowed = makeAllowedSet(newCfg.AllowedNodes)

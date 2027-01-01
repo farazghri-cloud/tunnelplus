@@ -17,6 +17,7 @@ import (
 
 	"github.com/farazghri-cloud/tunnelplus/internal/config"
 	tpcrypto "github.com/farazghri-cloud/tunnelplus/internal/crypto"
+	"github.com/farazghri-cloud/tunnelplus/internal/kernel"
 	"github.com/farazghri-cloud/tunnelplus/internal/protocol"
 	"github.com/farazghri-cloud/tunnelplus/internal/transport"
 )
@@ -75,29 +76,67 @@ func transportTag(tr string) string {
 	}
 }
 
-// RunBenchmark tests all 18 supported transports between the Iran Hub and a Foreign Node,
-// measuring real handshake, RTT latency (3x ping), and 4-stream parallel throughput (1 MiB total).
-func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]BenchmarkResult, bool) {
-	allTransports := []string{
-		config.TransportTCPStealth,
-		config.TransportTLSFrag,
-		config.TransportFakeTLS,
-		config.TransportUTLSWSSDirect,
-		config.TransportUTLSDirect,
-		config.TransportWSDirect,
-		config.TransportRawDirect,
-		config.TransportTCPDirect,
-		config.TransportUDPObfs,
-		config.TransportKCPFast,
-		config.TransportQUIC,
-		config.TransportKCP,
-		config.TransportUTLSWSS,
-		config.TransportUTLSTLS,
-		config.TransportH2,
-		config.TransportWSS,
-		config.TransportTLS,
-		config.TransportTCP,
+// TransportsForProfile returns the ordered protocol list for a benchmark preset:
+//   - "quick":     6 fastest high-success anti-DPI transports (~6-10s)
+//   - "wireguard": 6 WireGuard/UDP & TLS-bypass transports (~5-9s)
+//   - "all":       all 18 transports
+func TransportsForProfile(profile string) []string {
+	switch profile {
+	case "quick":
+		return []string{
+			config.TransportTCPStealth,
+			config.TransportUTLSDirect,
+			config.TransportUTLSWSSDirect,
+			config.TransportTLSFrag,
+			config.TransportFakeTLS,
+			config.TransportRawDirect,
+		}
+	case "wireguard", "wg":
+		return []string{
+			config.TransportUDPObfs,
+			config.TransportKCPFast,
+			config.TransportQUIC,
+			config.TransportTCPStealth,
+			config.TransportWSDirect,
+			config.TransportFakeTLS,
+		}
+	default:
+		return []string{
+			config.TransportTCPStealth,
+			config.TransportTLSFrag,
+			config.TransportFakeTLS,
+			config.TransportUTLSWSSDirect,
+			config.TransportUTLSDirect,
+			config.TransportWSDirect,
+			config.TransportRawDirect,
+			config.TransportTCPDirect,
+			config.TransportUDPObfs,
+			config.TransportKCPFast,
+			config.TransportQUIC,
+			config.TransportKCP,
+			config.TransportUTLSWSS,
+			config.TransportUTLSTLS,
+			config.TransportH2,
+			config.TransportWSS,
+			config.TransportTLS,
+			config.TransportTCP,
+		}
 	}
+}
+
+// RunBenchmark tests all 18 supported transports between the Iran Hub and a Foreign Node.
+func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]BenchmarkResult, bool) {
+	return RunBenchmarkProfile(ctx, payload, "all", nil)
+}
+
+// RunBenchmarkProfile runs a preset ("quick", "wireguard", or "all") and streams each result live via onResult.
+func RunBenchmarkProfile(
+	ctx context.Context,
+	payload protocol.PairingPayload,
+	profile string,
+	onResult func(res BenchmarkResult, idx, total int),
+) ([]BenchmarkResult, bool) {
+	allTransports := TransportsForProfile(profile)
 
 	agentReachable := false
 	agentAddr := ""
@@ -118,12 +157,14 @@ func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]Bench
 		}()
 	}
 
-	results := make([]BenchmarkResult, 0, len(allTransports))
-	for _, tr := range allTransports {
+	total := len(allTransports)
+	results := make([]BenchmarkResult, 0, total)
+	for i, tr := range allTransports {
 		if ctx.Err() != nil {
 			break
 		}
 
+		var res BenchmarkResult
 		if agentReachable {
 			body, _ := json.Marshal(map[string]any{
 				"port":      payload.Port,
@@ -132,36 +173,128 @@ func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]Bench
 				"ws_path":   payload.WSPath,
 			})
 			if err := callForeignAgent(ctx, agentAddr, payload.Token, "/api/agent/probe", body); err != nil {
-				results = append(results, BenchmarkResult{
+				res = BenchmarkResult{
 					Transport: tr,
 					Tag:       transportTag(tr),
 					OK:        false,
 					Error:     "agent switch failed: " + err.Error(),
-				})
+				}
+				results = append(results, res)
+				if onResult != nil {
+					onResult(res, i+1, total)
+				}
 				continue
 			}
-			// Brief settle for listener bind
 			select {
 			case <-ctx.Done():
 				break
-			case <-time.After(150 * time.Millisecond):
+			case <-time.After(80 * time.Millisecond):
 			}
 		} else if tr != payload.Transport {
-			results = append(results, BenchmarkResult{
+			res = BenchmarkResult{
 				Transport: tr,
 				Tag:       transportTag(tr),
 				OK:        false,
 				Error:     "Foreign panel port unreachable (only current transport tested)",
-			})
+			}
+			results = append(results, res)
+			if onResult != nil {
+				onResult(res, i+1, total)
+			}
 			continue
 		}
 
-		res := probeSingleTransport(ctx, payload, tr)
+		res = probeSingleTransport(ctx, payload, tr)
 		results = append(results, res)
+		if onResult != nil {
+			onResult(res, i+1, total)
+		}
 	}
 
 	markRecommended(results)
 	return results, agentReachable
+}
+
+// RunKernelBenchmark tests all 4 Linux kernel direct tunnel methods (gre, ipip, fou-gre, gue-ipip)
+// between Iran and Foreign in ~4-6s using temporary probe slot 250, cleaning up automatically afterward.
+func RunKernelBenchmark(ctx context.Context, iranIP string, payload protocol.PairingPayload) []kernel.ProbeResult {
+	methods := []string{"gre", "ipip", "fou-gre", "gue-ipip"}
+	const probeSlot = 250
+	probeFOUPort := kernel.DefaultFOUPort(probeSlot)
+
+	agentAddr := ""
+	if payload.AgentPort > 0 {
+		agentAddr = net.JoinHostPort(payload.Host, strconv.Itoa(payload.AgentPort))
+	}
+
+	results := make([]kernel.ProbeResult, 0, len(methods))
+	if agentAddr == "" {
+		for _, m := range methods {
+			results = append(results, kernel.ProbeResult{
+				Method: m,
+				Tag:    kernel.MethodTag(m),
+				OK:     false,
+				Error:  "Foreign agent port required in Pairing Code for auto kernel test",
+			})
+		}
+		return results
+	}
+
+	defer func() {
+		_ = kernel.Remove(probeSlot, probeFOUPort)
+		rCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		delBody, _ := json.Marshal(map[string]any{"slot": probeSlot, "fou_port": probeFOUPort, "persist": false})
+		_ = callForeignAgent(rCtx, agentAddr, payload.Token, "/api/agent/kernel/remove", delBody)
+	}()
+
+	for _, method := range methods {
+		if ctx.Err() != nil {
+			break
+		}
+		pr := kernel.ProbeResult{Method: method, Tag: kernel.MethodTag(method)}
+
+		foreignCfg := config.KernelTunnelConfig{
+			ID:       "probe",
+			Method:   method,
+			Role:     "foreign",
+			Slot:     probeSlot,
+			LocalIP:  payload.Host,
+			RemoteIP: iranIP,
+			Token:    payload.Token,
+			FOUPort:  probeFOUPort,
+		}
+		body, _ := json.Marshal(map[string]any{"tunnel": foreignCfg, "persist": false})
+		if err := callForeignAgent(ctx, agentAddr, payload.Token, "/api/agent/kernel/apply", body); err != nil {
+			pr.Error = "foreign setup: " + err.Error()
+			results = append(results, pr)
+			continue
+		}
+
+		iranCfg := config.KernelTunnelConfig{
+			ID:       "probe",
+			Method:   method,
+			Role:     "iran",
+			Slot:     probeSlot,
+			LocalIP:  iranIP,
+			RemoteIP: payload.Host,
+			Token:    payload.Token,
+			FOUPort:  probeFOUPort,
+		}
+		if err := kernel.Apply(iranCfg); err != nil {
+			pr.Error = "iran setup: " + err.Error()
+			results = append(results, pr)
+			continue
+		}
+
+		ok, rtt, perr := kernel.PingPeer(ctx, probeSlot, "iran")
+		pr.OK = ok
+		pr.RTTMs = rtt
+		pr.Error = perr
+		results = append(results, pr)
+	}
+
+	return results
 }
 
 // ApplyRemoteTransport instructs a Foreign Node's authenticated Agent API to permanently switch
@@ -197,7 +330,7 @@ func probeSingleTransport(ctx context.Context, payload protocol.PairingPayload, 
 	}
 	dialCfg.ApplyDefaults()
 
-	dialCtx, dialCancel := context.WithTimeout(ctx, 6*time.Second)
+	dialCtx, dialCancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 	sess, err := transport.Dial(dialCtx, dialCfg, 999)
 	dialCancel()
 	if err != nil {
@@ -206,9 +339,9 @@ func probeSingleTransport(ctx context.Context, payload protocol.PairingPayload, 
 	}
 	defer sess.Close()
 
-	// 1. Measure 3 real RTT pings
+	// 1. Measure 2 fast real RTT pings
 	var rttSum float64
-	const pingCount = 3
+	const pingCount = 2
 	for i := 0; i < pingCount; i++ {
 		rtt, perr := measurePing(ctx, sess)
 		if perr != nil {
@@ -219,8 +352,8 @@ func probeSingleTransport(ctx context.Context, payload protocol.PairingPayload, 
 	}
 	res.RTTMs = math.Round((rttSum/float64(pingCount))*10) / 10
 
-	// 2. Measure 1 MiB encrypted stream throughput (past TCP slow-start)
-	const benchBytes = 1024 * 1024
+	// 2. Measure 512 KiB 4-stream parallel throughput (fast & accurate)
+	const benchBytes = 512 * 1024
 	mbps, berr := measureThroughput(ctx, sess, benchBytes)
 	if berr != nil {
 		res.Error = "speed test failed: " + berr.Error()
@@ -232,7 +365,7 @@ func probeSingleTransport(ctx context.Context, payload protocol.PairingPayload, 
 }
 
 func measurePing(ctx context.Context, sess transport.MuxSession) (float64, error) {
-	pCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	pCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 
 	st, err := sess.OpenStream(pCtx)
@@ -240,7 +373,7 @@ func measurePing(ctx context.Context, sess transport.MuxSession) (float64, error
 		return 0, err
 	}
 	defer st.Close()
-	_ = st.SetDeadline(time.Now().Add(4 * time.Second))
+	_ = st.SetDeadline(time.Now().Add(2500 * time.Millisecond))
 
 	start := time.Now()
 	if err := protocol.WriteStreamHeader(st, protocol.StreamTypePing, ""); err != nil {
@@ -267,7 +400,7 @@ func measureThroughput(ctx context.Context, sess transport.MuxSession, numBytes 
 		perStream = 64 * 1024
 	}
 
-	bCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	bCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	// Open all 4 streams first so dial setup doesn't skew steady-state transfer measurement
@@ -280,7 +413,7 @@ func measureThroughput(ctx context.Context, sess transport.MuxSession, numBytes 
 			}
 			return 0, err
 		}
-		_ = st.SetDeadline(time.Now().Add(10 * time.Second))
+		_ = st.SetDeadline(time.Now().Add(5 * time.Second))
 		conns = append(conns, st)
 	}
 	defer func() {

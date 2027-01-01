@@ -23,6 +23,7 @@ import (
 	"github.com/farazghri-cloud/tunnelplus/internal/config"
 	tpcrypto "github.com/farazghri-cloud/tunnelplus/internal/crypto"
 	"github.com/farazghri-cloud/tunnelplus/internal/hub"
+	"github.com/farazghri-cloud/tunnelplus/internal/kernel"
 	"github.com/farazghri-cloud/tunnelplus/internal/node"
 	"github.com/farazghri-cloud/tunnelplus/internal/protocol"
 )
@@ -93,10 +94,15 @@ func newServer(mode string, panelCfg config.PanelConfig, h *hub.Hub, n *node.Nod
 	mux.HandleFunc("/api/hub/overview", s.requireAuth(s.handleHubOverview))
 	mux.HandleFunc("/api/hub/decode-code", s.requireAuth(s.handleDecodeCode))
 	mux.HandleFunc("/api/hub/benchmark", s.requireAuth(s.handleHubBenchmark))
+	mux.HandleFunc("/api/hub/benchmark-stream", s.requireAuth(s.handleHubBenchmarkStream))
 	mux.HandleFunc("/api/hub/connect", s.requireAuth(s.handleHubConnect))
 	mux.HandleFunc("/api/hub/peer/remove", s.requireAuth(s.handleHubPeerRemove))
 	mux.HandleFunc("/api/hub/route/save", s.requireAuth(s.handleHubRouteSave))
 	mux.HandleFunc("/api/hub/route/remove", s.requireAuth(s.handleHubRouteRemove))
+	mux.HandleFunc("/api/hub/kernel/list", s.requireAuth(s.handleHubKernelList))
+	mux.HandleFunc("/api/hub/kernel/probe", s.requireAuth(s.handleHubKernelProbe))
+	mux.HandleFunc("/api/hub/kernel/apply", s.requireAuth(s.handleHubKernelApply))
+	mux.HandleFunc("/api/hub/kernel/remove", s.requireAuth(s.handleHubKernelRemove))
 
 	// Node (Foreign) Panel APIs
 	mux.HandleFunc("/api/node/overview", s.requireAuth(s.handleNodeOverview))
@@ -109,6 +115,8 @@ func newServer(mode string, panelCfg config.PanelConfig, h *hub.Hub, n *node.Nod
 	mux.HandleFunc("/api/agent/probe", s.requireAgentHMAC(s.handleAgentProbe))
 	mux.HandleFunc("/api/agent/apply", s.requireAgentHMAC(s.handleAgentApply))
 	mux.HandleFunc("/api/agent/restore", s.requireAgentHMAC(s.handleAgentRestore))
+	mux.HandleFunc("/api/agent/kernel/apply", s.requireAgentHMAC(s.handleAgentKernelApply))
+	mux.HandleFunc("/api/agent/kernel/remove", s.requireAgentHMAC(s.handleAgentKernelRemove))
 
 	// Embedded Web UI
 	subFS, err := fs.Sub(staticFiles, "static")
@@ -355,35 +363,19 @@ func (s *Server) handleDecodeCode(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleHubBenchmark(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || s.hub == nil {
-		writeError(w, http.StatusBadRequest, "invalid request")
-		return
-	}
-	var req struct {
-		PairingCode string `json:"pairing_code"`
-		NodeID      string `json:"node_id"`
-		SNI         string `json:"sni"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON")
-		return
-	}
-
+func (s *Server) resolveBenchmarkPayload(pairingCode, nodeID, sni string) (protocol.PairingPayload, error) {
 	var payload protocol.PairingPayload
-	if strings.TrimSpace(req.PairingCode) != "" {
+	if strings.TrimSpace(pairingCode) != "" {
 		var err error
-		payload, err = protocol.DecodePairingCode(req.PairingCode)
+		payload, err = protocol.DecodePairingCode(pairingCode)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
+			return payload, err
 		}
-	} else if strings.TrimSpace(req.NodeID) != "" {
-		// Re-benchmark an already-connected direct peer!
+	} else if strings.TrimSpace(nodeID) != "" {
 		peers, _ := s.hub.PeersAndRoutes()
 		found := false
 		for _, p := range peers {
-			if p.NodeID == req.NodeID {
+			if p.NodeID == nodeID {
 				host, portStr, _ := net.SplitHostPort(p.Addr)
 				port, _ := strconv.Atoi(portStr)
 				agentPort := 0
@@ -409,25 +401,115 @@ func (s *Server) handleHubBenchmark(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !found {
-			writeError(w, http.StatusNotFound, "peer not found")
-			return
+			return payload, errors.New("peer not found")
 		}
 	} else {
-		writeError(w, http.StatusBadRequest, "pairing_code or node_id is required")
+		return payload, errors.New("pairing_code or node_id is required")
+	}
+
+	if strings.TrimSpace(sni) != "" {
+		payload.SNI = strings.TrimSpace(sni)
+	}
+	return payload, nil
+}
+
+func (s *Server) handleHubBenchmark(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || s.hub == nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
-
-	if strings.TrimSpace(req.SNI) != "" {
-		payload.SNI = strings.TrimSpace(req.SNI)
+	var req struct {
+		PairingCode string `json:"pairing_code"`
+		NodeID      string `json:"node_id"`
+		SNI         string `json:"sni"`
+		Profile     string `json:"profile"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	payload, err := s.resolveBenchmarkPayload(req.PairingCode, req.NodeID, req.SNI)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	profile := strings.TrimSpace(req.Profile)
+	if profile == "" {
+		profile = "all"
 	}
 
-	results, agentUsed := RunBenchmark(r.Context(), payload)
+	results, agentUsed := RunBenchmarkProfile(r.Context(), payload, profile, nil)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"agent_used": agentUsed,
 		"node_id":    payload.NodeID,
 		"host":       payload.Host,
 		"port":       payload.Port,
+		"results":    results,
+	})
+}
+
+// handleHubBenchmarkStream streams NDJSON progress lines after EACH tested protocol so the UI
+// displays live results within 1 second instead of waiting for all protocols to finish!
+func (s *Server) handleHubBenchmarkStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || s.hub == nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	var req struct {
+		PairingCode string `json:"pairing_code"`
+		NodeID      string `json:"node_id"`
+		SNI         string `json:"sni"`
+		Profile     string `json:"profile"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	payload, err := s.resolveBenchmarkPayload(req.PairingCode, req.NodeID, req.SNI)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	profile := strings.TrimSpace(req.Profile)
+	if profile == "" {
+		profile = "quick"
+	}
+
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	sendEvent := func(v any) {
+		b, _ := json.Marshal(v)
+		_, _ = w.Write(append(b, '\n'))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	total := len(TransportsForProfile(profile))
+	sendEvent(map[string]any{
+		"type":    "start",
+		"total":   total,
+		"profile": profile,
+		"node_id": payload.NodeID,
+	})
+
+	results, agentUsed := RunBenchmarkProfile(r.Context(), payload, profile, func(res BenchmarkResult, idx, tot int) {
+		sendEvent(map[string]any{
+			"type":   "result",
+			"index":  idx,
+			"total":  tot,
+			"result": res,
+		})
+	})
+
+	sendEvent(map[string]any{
+		"type":       "done",
+		"agent_used": agentUsed,
 		"results":    results,
 	})
 }
@@ -884,6 +966,330 @@ func (s *Server) handleAgentRestore(w http.ResponseWriter, _ *http.Request, body
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAgentKernelApply(w http.ResponseWriter, _ *http.Request, body []byte) {
+	var req struct {
+		Tunnel  config.KernelTunnelConfig `json:"tunnel"`
+		Persist bool                      `json:"persist"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := s.node.ApplyKernelTunnel(req.Tunnel, req.Persist); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slot": req.Tunnel.Slot, "method": req.Tunnel.Method})
+}
+
+func (s *Server) handleAgentKernelRemove(w http.ResponseWriter, _ *http.Request, body []byte) {
+	var req struct {
+		Slot    int  `json:"slot"`
+		FOUPort int  `json:"fou_port"`
+		Persist bool `json:"persist"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := s.node.RemoveKernelTunnel(req.Slot, req.FOUPort, req.Persist); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// ---------- Hub (Iran) Kernel Direct Tunnel Handlers (GRE / IPIP / FOU-GRE / GUE-IPIP) ----------
+
+func (s *Server) detectLocalIPv4For(remoteHost string) string {
+	if ip := net.ParseIP(strings.TrimSpace(s.panelCfg.PublicIP)).To4(); ip != nil {
+		return ip.String()
+	}
+	conn, err := net.DialTimeout("udp4", net.JoinHostPort(remoteHost, "80"), 2*time.Second)
+	if err == nil {
+		defer conn.Close()
+		if ua, ok := conn.LocalAddr().(*net.UDPAddr); ok && ua.IP.To4() != nil {
+			return ua.IP.To4().String()
+		}
+	}
+	return ""
+}
+
+func (s *Server) handleHubKernelList(w http.ResponseWriter, r *http.Request) {
+	if s.hub == nil {
+		writeError(w, http.StatusBadRequest, "not running in hub mode")
+		return
+	}
+	list := s.hub.KernelTunnels()
+	out := make([]kernel.TunnelStatus, len(list))
+	var wg sync.WaitGroup
+	for i, kt := range list {
+		wg.Add(1)
+		go func(idx int, cfg config.KernelTunnelConfig) {
+			defer wg.Done()
+			locIP, peerIP := kernel.TunnelIPs(cfg.Slot, "iran")
+			ok, rtt, errMsg := kernel.PingPeer(r.Context(), cfg.Slot, "iran")
+			out[idx] = kernel.TunnelStatus{
+				KernelTunnelConfig: cfg,
+				Interface:          kernel.InterfaceName(cfg.Slot),
+				TunnelIP:           locIP,
+				PeerIP:             peerIP,
+				Online:             ok,
+				RTTMs:              rtt,
+				Error:              errMsg,
+			}
+		}(i, kt)
+	}
+	wg.Wait()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tunnels": out})
+}
+
+func (s *Server) handleHubKernelProbe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || s.hub == nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	var req struct {
+		PairingCode string `json:"pairing_code"`
+		NodeID      string `json:"node_id"`
+		LocalIP     string `json:"local_ip"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	payload, err := s.resolveBenchmarkPayload(req.PairingCode, req.NodeID, "")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	iranIP := strings.TrimSpace(req.LocalIP)
+	if iranIP == "" {
+		iranIP = s.detectLocalIPv4For(payload.Host)
+	}
+	if net.ParseIP(iranIP).To4() == nil {
+		writeError(w, http.StatusBadRequest, "cannot detect Iran IPv4; please enter local_ip")
+		return
+	}
+
+	results := RunKernelBenchmark(r.Context(), iranIP, payload)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"iran_ip": iranIP,
+		"host":    payload.Host,
+		"results": results,
+	})
+}
+
+func (s *Server) handleHubKernelApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || s.hub == nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	var req struct {
+		PairingCode string   `json:"pairing_code"`
+		NodeID      string   `json:"node_id"`
+		ID          string   `json:"id"`
+		Method      string   `json:"method"`
+		Protocol    string   `json:"protocol"`
+		Ports       []string `json:"ports"`
+		LocalIP     string   `json:"local_ip"`
+		MTU         int      `json:"mtu"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	method := strings.ToLower(strings.TrimSpace(req.Method))
+	if method == "" {
+		method = "gre"
+	}
+	if !config.IsValidKernelMethod(method) {
+		writeError(w, http.StatusBadRequest, "invalid kernel method (expected gre, ipip, fou-gre, or gue-ipip)")
+		return
+	}
+	payload, err := s.resolveBenchmarkPayload(req.PairingCode, req.NodeID, "")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	iranIP := strings.TrimSpace(req.LocalIP)
+	if iranIP == "" {
+		iranIP = s.detectLocalIPv4For(payload.Host)
+	}
+	if net.ParseIP(iranIP).To4() == nil {
+		writeError(w, http.StatusBadRequest, "cannot detect valid Iran IPv4 address")
+		return
+	}
+
+	cfgPath := s.hub.ConfigPath()
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		id = fmt.Sprintf("%s-%s", method, payload.NodeID)
+	}
+	slot := 0
+	usedSlots := make(map[int]bool)
+	for _, existing := range cfg.KernelTunnels {
+		usedSlots[existing.Slot] = true
+		if existing.ID == id {
+			slot = existing.Slot
+		}
+	}
+	if slot == 0 {
+		for cand := 1; cand <= 240; cand++ {
+			if !usedSlots[cand] {
+				slot = cand
+				break
+			}
+		}
+	}
+	if slot == 0 {
+		writeError(w, http.StatusBadRequest, "no free kernel tunnel slots available")
+		return
+	}
+
+	fouPort := kernel.DefaultFOUPort(slot)
+	mtu := req.MTU
+	if mtu < 1200 || mtu > 1500 {
+		mtu = kernel.DefaultMTU(method)
+	}
+	proto := strings.ToLower(strings.TrimSpace(req.Protocol))
+	if proto == "" {
+		proto = "both"
+	}
+	ports := cleanList(req.Ports)
+
+	agentAddr := ""
+	if payload.AgentPort > 0 {
+		agentAddr = net.JoinHostPort(payload.Host, strconv.Itoa(payload.AgentPort))
+	}
+
+	// 1. Configure Foreign side automatically via authenticated Agent API
+	foreignApplied := false
+	if agentAddr != "" {
+		foreignCfg := config.KernelTunnelConfig{
+			ID:       id,
+			Method:   method,
+			Role:     "foreign",
+			Slot:     slot,
+			LocalIP:  payload.Host,
+			RemoteIP: iranIP,
+			Token:    payload.Token,
+			FOUPort:  fouPort,
+			MTU:      mtu,
+		}
+		fBody, _ := json.Marshal(map[string]any{"tunnel": foreignCfg, "persist": true})
+		if err := callForeignAgent(r.Context(), agentAddr, payload.Token, "/api/agent/kernel/apply", fBody); err != nil {
+			writeError(w, http.StatusBadGateway, "foreign kernel setup failed: "+err.Error())
+			return
+		}
+		foreignApplied = true
+	}
+
+	// 2. Configure Iran side locally
+	iranCfg := config.KernelTunnelConfig{
+		ID:        id,
+		Method:    method,
+		Role:      "iran",
+		Slot:      slot,
+		LocalIP:   iranIP,
+		RemoteIP:  payload.Host,
+		AgentAddr: agentAddr,
+		Token:     payload.Token,
+		FOUPort:   fouPort,
+		MTU:       mtu,
+		Protocol:  proto,
+		Ports:     ports,
+	}
+	if err := kernel.Apply(iranCfg); err != nil {
+		writeError(w, http.StatusInternalServerError, "iran kernel setup failed: "+err.Error())
+		return
+	}
+
+	// 3. Persist to hub config.yaml and reload
+	replaced := false
+	for i, existing := range cfg.KernelTunnels {
+		if existing.ID == id || existing.Slot == slot {
+			cfg.KernelTunnels[i] = iranCfg
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		cfg.KernelTunnels = append(cfg.KernelTunnels, iranCfg)
+	}
+	if err := config.Save(cfgPath, cfg); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, _ = s.hub.ReloadFromDisk()
+
+	// 4. Verify live end-to-end ICMP ping through the newly created kernel tunnel!
+	online, rtt, pingErr := kernel.PingPeer(r.Context(), slot, "iran")
+	locIP, peerIP := kernel.TunnelIPs(slot, "iran")
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":              true,
+		"foreign_applied": foreignApplied,
+		"status": kernel.TunnelStatus{
+			KernelTunnelConfig: iranCfg,
+			Interface:          kernel.InterfaceName(slot),
+			TunnelIP:           locIP,
+			PeerIP:             peerIP,
+			Online:             online,
+			RTTMs:              rtt,
+			Error:              pingErr,
+		},
+	})
+}
+
+func (s *Server) handleHubKernelRemove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || s.hub == nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	var req struct {
+		ID   string `json:"id"`
+		Slot int    `json:"slot"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	cfgPath := s.hub.ConfigPath()
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	var kept []config.KernelTunnelConfig
+	for _, kt := range cfg.KernelTunnels {
+		if (req.ID != "" && kt.ID == req.ID) || (req.Slot > 0 && kt.Slot == req.Slot) {
+			_ = kernel.Remove(kt.Slot, kt.FOUPort)
+			if kt.AgentAddr != "" && kt.Token != "" {
+				delBody, _ := json.Marshal(map[string]any{"slot": kt.Slot, "fou_port": kt.FOUPort, "persist": true})
+				_ = callForeignAgent(r.Context(), kt.AgentAddr, kt.Token, "/api/agent/kernel/remove", delBody)
+			}
+			continue
+		}
+		kept = append(kept, kt)
+	}
+	cfg.KernelTunnels = kept
+	if err := config.Save(cfgPath, cfg); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, _ = s.hub.ReloadFromDisk()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

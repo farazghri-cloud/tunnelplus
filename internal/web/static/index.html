@@ -434,8 +434,17 @@
         </div>
 
         <div class="btn-row">
-          <button class="btn btn-primary" id="benchBtn" type="button">
-            ⚡ <span data-i18n="runBench">تست هوشمند همه پروتکل‌ها (Auto-Test)</span>
+          <button class="btn btn-primary" id="benchQuickBtn" type="button">
+            ⚡ <span>تست سریع (۶ پروتکل برتر ~۸ثانیه)</span>
+          </button>
+          <button class="btn" id="benchWgBtn" type="button" style="border-color:var(--violet);color:#ddd6fe;">
+            🛡️ <span>تست وایرگارد (~۷ثانیه)</span>
+          </button>
+          <button class="btn" id="benchBtn" type="button">
+            🔬 <span>تست کامل (۱۸ پروتکل)</span>
+          </button>
+          <button class="btn btn-danger hidden" id="benchStopBtn" type="button">
+            ⏹ <span>توقف</span>
           </button>
           <button class="btn btn-success" id="quickConnectBtn" type="button">
             🔗 <span data-i18n="quickConnect">اتصال مستقیم با تنظیمات فعلی</span>
@@ -443,6 +452,7 @@
         </div>
 
         <div id="benchBox" class="hidden" style="margin-top:16px;">
+          <div id="benchProgress" class="preview-bar hidden" style="margin-bottom:10px;"></div>
           <div class="table-wrap">
             <table>
               <thead>
@@ -542,6 +552,87 @@
               </tr>
             </thead>
             <tbody id="routesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Kernel Direct Tunnels (GRE Direct / IPIP / FOU-GRE / GUE-IPIP) -->
+      <section class="card" style="border-color: rgba(34, 197, 94, 0.35);">
+        <div class="card-head">
+          <h2 class="card-title">🚀 <span>تانل مستقیم کرنل لینوکس (GRE Direct / IPIP / FOU-GRE / GUE-IPIP)</span></h2>
+          <div class="btn-row">
+            <button class="btn btn-sm" type="button" id="kPresetWgBtn">🛡️ پیش‌فرض وایرگارد (51820 UDP)</button>
+            <button class="btn btn-sm" type="button" id="kRefreshBtn">🔄 بروزرسانی پینگ کرنل</button>
+          </div>
+        </div>
+        <p class="card-sub">
+          تانل لایه ۳ مستقیم کرنل با <strong>۰٪ مصرف CPU و پینگ خامِ سرور</strong> (عالی برای وایرگارد و V2Ray روی سرورهایی که GRE یا IPIP را عبور می‌دهند). کد اتصال (`TP2-...`) سرور خارج را بالا یا اینجا وارد کنید تا هر دو سرور ایران و خارج خودکار با ۱ کلیک تنظیم شوند!
+        </p>
+
+        <div class="form-grid">
+          <div>
+            <label>روش کرنل (Method)</label>
+            <select id="kMethod">
+              <option value="gre" selected>🚀 GRE Direct (IP Proto 47 + 32-bit Key — بهترین برای وایرگارد)</option>
+              <option value="ipip">🚀 IPIP Direct (IP Proto 4 — کمترین سربار)</option>
+              <option value="fou-gre">⚡ FOU-GRE (GRE داخل UDP — عبور از بلاک Proto 47)</option>
+              <option value="gue-ipip">⚡ GUE-IPIP (IPIP داخل UDP — عبور از بلاک Proto 4)</option>
+            </select>
+          </div>
+          <div>
+            <label>نام دلخواه تانل (انگلیسی)</label>
+            <input id="kId" class="mono" placeholder="wg-gre" />
+          </div>
+          <div>
+            <label>پروتکل فوروارد</label>
+            <select id="kProto">
+              <option value="udp" selected>فقط UDP (وایرگارد 51820)</option>
+              <option value="both">TCP + UDP</option>
+              <option value="tcp">فقط TCP</option>
+            </select>
+          </div>
+          <div>
+            <label>پورت‌های فوروارد (مثلاً 51820 یا 42144)</label>
+            <input id="kPorts" class="mono" value="51820" placeholder="51820 | 42144,2053" />
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-primary" id="kProbeBtn" type="button">⚡ تست سریع GRE / IPIP / FOU / GUE (~۴ ثانیه)</button>
+          <button class="btn btn-success" id="kApplyBtn" type="button">🚀 راه‌اندازی ۱-کلیکی روی هر دو سرور</button>
+        </div>
+
+        <div id="kProbeBox" class="hidden" style="margin-top:14px;">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>روش کرنل</th>
+                  <th>وضعیت</th>
+                  <th>پینگ واقعی (RTT)</th>
+                  <th>عملیات</th>
+                </tr>
+              </thead>
+              <tbody id="kProbeBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="margin-top:16px;">
+          <table>
+            <thead>
+              <tr>
+                <th>نام / اینترفیس</th>
+                <th>روش</th>
+                <th>سرور خارج</th>
+                <th>آی‌پی تانل (ایران ↔ خارج)</th>
+                <th>پورت‌ها</th>
+                <th>پینگ (RTT)</th>
+                <th>وضعیت</th>
+                <th>عملیات</th>
+              </tr>
+            </thead>
+            <tbody id="kernelBody"><tr><td colspan="8" class="empty-msg">هنوز تانل مستقیم کرنلی ساخته نشده است.</td></tr></tbody>
           </table>
         </div>
       </section>
@@ -882,6 +973,7 @@ async function boot() {
       $('hubView').classList.remove('hidden');
       $('nodeView').classList.add('hidden');
       await refreshHub();
+      refreshKernels();
       pollTimer = setInterval(refreshHub, 3500);
     } else {
       $('roleBadge').textContent = 'FOREIGN NODE';
@@ -1106,53 +1198,230 @@ $('pairCodeInput').addEventListener('input', async () => {
   }
 });
 
-// Smart Benchmark runner
+// Live Streaming Smart Benchmark runner (results stream in real time + Stop button!)
+let benchAbort = null;
+let liveBenchRows = [];
+
+function renderBenchRows(rows) {
+  const sorted = rows.slice().sort((a, b) => {
+    if (Boolean(a.recommended) !== Boolean(b.recommended)) return a.recommended ? -1 : 1;
+    if (Boolean(a.ok) !== Boolean(b.ok)) return a.ok ? -1 : 1;
+    return (b.speed_mbps || 0) - (a.speed_mbps || 0);
+  });
+  $('benchBody').innerHTML = sorted.map((r) => {
+    const badge = r.ok
+      ? `<span class="badge ok"><span class="dot"></span>OK</span>`
+      : `<span class="badge err" title="${esc(r.error)}"><span class="dot"></span>FAIL</span>`;
+    const rec = r.recommended ? ` <span class="badge warn">${I18N[lang].recommended}</span>` : '';
+    const tag = r.tag ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">${esc(r.tag)}</div>` : '';
+    const action = r.ok
+      ? `<button class="btn btn-sm ${r.recommended ? 'btn-success' : 'btn-primary'}" onclick="applyBenchChoice('${esc(r.transport)}')">${I18N[lang].connectWith}</button>`
+      : `<span style="color:var(--muted);font-size:11px;">${esc((r.error || '').slice(0, 60))}</span>`;
+    return `<tr>
+      <td><div class="mono"><strong>${esc(r.transport)}</strong>${rec}</div>${tag}</td>
+      <td>${badge}</td>
+      <td class="mono">${r.ok ? r.rtt_ms.toFixed(1) + ' ms' : '-'}</td>
+      <td class="mono">${r.ok ? r.speed_mbps.toFixed(1) + ' Mbps' : '-'}</td>
+      <td>${action}</td>
+    </tr>`;
+  }).join('');
+}
+
+function setBenchRunning(running) {
+  ['benchQuickBtn', 'benchWgBtn', 'benchBtn'].forEach((id) => {
+    if ($(id)) $(id).disabled = running;
+  });
+  if ($('benchStopBtn')) $('benchStopBtn').classList.toggle('hidden', !running);
+}
+
 async function runBenchmark(payload) {
-  const btn = $('benchBtn');
-  btn.disabled = true;
-  $('benchBox').classList.remove('hidden');
-  $('benchBody').innerHTML = `<tr><td colspan="5" class="empty-msg"><span class="spinner"></span> ${I18N[lang].testing}</td></tr>`;
+  if (benchAbort) { benchAbort.abort(); }
+  benchAbort = new AbortController();
+  liveBenchRows = [];
   lastBenchTarget = payload;
+  setBenchRunning(true);
+  $('benchBox').classList.remove('hidden');
+  const prog = $('benchProgress');
+  prog.classList.remove('hidden');
+  prog.innerHTML = `<span class="spinner"></span> <span>در حال شروع تست زنده (${esc(payload.profile || 'quick')})...</span>`;
+  $('benchBody').innerHTML = '';
 
   try {
-    const res = await api('/api/hub/benchmark', {
+    const res = await fetch('/api/hub/benchmark-stream', {
       method: 'POST',
-      body: JSON.stringify(payload)
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: benchAbort.signal
     });
-    const rows = (res.results || []).slice().sort((a, b) => {
-      if (a.recommended !== b.recommended) return a.recommended ? -1 : 1;
-      if (a.ok !== b.ok) return a.ok ? -1 : 1;
-      return (b.speed_mbps || 0) - (a.speed_mbps || 0);
-    });
-    $('benchBody').innerHTML = rows.map((r) => {
-      const badge = r.ok
-        ? `<span class="badge ok"><span class="dot"></span>OK</span>`
-        : `<span class="badge err" title="${esc(r.error)}"><span class="dot"></span>FAIL</span>`;
-      const rec = r.recommended ? ` <span class="badge warn">${I18N[lang].recommended}</span>` : '';
-      const tag = r.tag ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">${esc(r.tag)}</div>` : '';
-      const action = r.ok
-        ? `<button class="btn btn-sm ${r.recommended ? 'btn-success' : 'btn-primary'}" onclick="applyBenchChoice('${esc(r.transport)}')">${I18N[lang].connectWith}</button>`
-        : `<span style="color:var(--muted);font-size:11px;">${esc((r.error || '').slice(0, 60))}</span>`;
-      return `<tr>
-        <td><div class="mono"><strong>${esc(r.transport)}</strong>${rec}</div>${tag}</td>
-        <td>${badge}</td>
-        <td class="mono">${r.ok ? r.rtt_ms.toFixed(1) + ' ms' : '-'}</td>
-        <td class="mono">${r.ok ? r.speed_mbps.toFixed(1) + ' Mbps' : '-'}</td>
-        <td>${action}</td>
-      </tr>`;
-    }).join('');
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || ('HTTP ' + res.status));
+    }
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        let ev;
+        try { ev = JSON.parse(trimmed); } catch { continue; }
+        if (ev.type === 'start') {
+          prog.innerHTML = `<span class="spinner"></span> <span>در حال تست زنده 0 / ${ev.total} پروتکل... (به‌محض مشاهده گزینه OK می‌توانید وصل شوید)</span>`;
+        } else if (ev.type === 'result' && ev.result) {
+          liveBenchRows.push(ev.result);
+          renderBenchRows(liveBenchRows);
+          prog.innerHTML = `<span class="spinner"></span> <span>پیشرفت: <strong>${ev.index} / ${ev.total}</strong> پروتکل تست شد...</span>`;
+        } else if (ev.type === 'done' && Array.isArray(ev.results)) {
+          liveBenchRows = ev.results;
+          renderBenchRows(liveBenchRows);
+          const okCount = liveBenchRows.filter((x) => x.ok).length;
+          prog.innerHTML = `<span class="badge ok">✓ تست پایان یافت</span> <span>${okCount} از ${liveBenchRows.length} پروتکل موفق بود.</span>`;
+        }
+      }
+    }
   } catch (e) {
-    $('benchBody').innerHTML = `<tr><td colspan="5" class="empty-msg" style="color:var(--red);">${esc(e.message)}</td></tr>`;
+    if (e.name === 'AbortError') {
+      prog.innerHTML = `<span class="badge warn">⏹ تست متوقف شد</span> <span>${liveBenchRows.length} نتیجه تا این لحظه نمایش داده شده است.</span>`;
+    } else {
+      prog.classList.add('hidden');
+      $('benchBody').innerHTML = `<tr><td colspan="5" class="empty-msg" style="color:var(--red);">${esc(e.message)}</td></tr>`;
+    }
+  } finally {
+    setBenchRunning(false);
+    benchAbort = null;
+  }
+}
+
+function startProfileBench(profile) {
+  const code = $('pairCodeInput').value.trim();
+  if (!code) { showToast('لطفاً ابتدا کد اتصال (TP2-...) را وارد کنید', true); return; }
+  runBenchmark({ pairing_code: code, sni: $('pairSni').value.trim(), profile });
+}
+
+$('benchQuickBtn').addEventListener('click', () => startProfileBench('quick'));
+$('benchWgBtn').addEventListener('click', () => startProfileBench('wireguard'));
+$('benchBtn').addEventListener('click', () => startProfileBench('all'));
+$('benchStopBtn').addEventListener('click', () => { if (benchAbort) benchAbort.abort(); });
+
+// ---------- Kernel Direct Tunnels (GRE / IPIP / FOU-GRE / GUE-IPIP) ----------
+async function refreshKernels() {
+  try {
+    const res = await api('/api/hub/kernel/list');
+    const list = res.tunnels || [];
+    const tbody = $('kernelBody');
+    if (!tbody) return;
+    if (list.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-msg">هنوز تانل مستقیم کرنلی ساخته نشده است.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = list.map((t) => `<tr>
+      <td class="mono"><strong>${esc(t.id)}</strong> <span style="color:var(--muted);">(${esc(t.interface)})</span></td>
+      <td><span class="badge info mono">${esc((t.method || '').toUpperCase())}</span></td>
+      <td class="mono">${esc(t.remote_ip)}</td>
+      <td class="mono">${esc(t.tunnel_ip)} ↔ ${esc(t.peer_ip)}</td>
+      <td class="mono">${esc((t.ports || []).join(', '))} <span class="badge">${esc((t.protocol || 'both').toUpperCase())}</span></td>
+      <td class="mono">${t.online ? t.rtt_ms.toFixed(1) + ' ms' : '-'}</td>
+      <td><span class="badge ${t.online ? 'ok' : 'err'}" title="${esc(t.error || '')}"><span class="dot"></span>${t.online ? 'ONLINE' : 'OFFLINE'}</span></td>
+      <td><button class="btn btn-sm btn-danger" onclick="removeKernel('${esc(t.id)}', ${t.slot})">حذف</button></td>
+    </tr>`).join('');
+  } catch (_) {}
+}
+
+function getKernelTargetPayload() {
+  const code = $('pairCodeInput').value.trim();
+  if (code) return { pairing_code: code };
+  if (availableNodes.length > 0) return { node_id: availableNodes[0] };
+  return null;
+}
+
+$('kPresetWgBtn').addEventListener('click', () => {
+  $('kMethod').value = 'gre';
+  $('kId').value = 'wg-gre';
+  $('kProto').value = 'udp';
+  $('kPorts').value = '51820';
+  showToast('پیش‌فرض وایرگارد GRE Direct (51820 UDP) آماده شد!');
+});
+
+$('kRefreshBtn').addEventListener('click', () => refreshKernels());
+
+$('kProbeBtn').addEventListener('click', async () => {
+  const target = getKernelTargetPayload();
+  if (!target) { showToast('لطفاً ابتدا کد اتصال (TP2-...) سرور خارج را بالا پیست کنید', true); return; }
+  const btn = $('kProbeBtn');
+  btn.disabled = true;
+  $('kProbeBox').classList.remove('hidden');
+  $('kProbeBody').innerHTML = `<tr><td colspan="4" class="empty-msg"><span class="spinner"></span> در حال تست واقعی GRE، IPIP، FOU-GRE و GUE-IPIP (~۴ ثانیه)...</td></tr>`;
+  try {
+    const res = await api('/api/hub/kernel/probe', { method: 'POST', body: JSON.stringify(target) });
+    const rows = res.results || [];
+    $('kProbeBody').innerHTML = rows.map((r) => `<tr>
+      <td><div class="mono"><strong>${esc(r.method)}</strong></div><div style="font-size:11px;color:var(--muted);">${esc(r.tag)}</div></td>
+      <td><span class="badge ${r.ok ? 'ok' : 'err'}"><span class="dot"></span>${r.ok ? 'OK' : 'BLOCKED'}</span></td>
+      <td class="mono">${r.ok ? r.rtt_ms.toFixed(1) + ' ms' : '-'}</td>
+      <td>${r.ok
+        ? `<button class="btn btn-sm btn-success" onclick="applyKernelMethod('${esc(r.method)}')">🚀 راه‌اندازی با ${esc(r.method)}</button>`
+        : `<span style="color:var(--muted);font-size:11px;">${esc((r.error || '').slice(0, 60))}</span>`}</td>
+    </tr>`).join('');
+  } catch (e) {
+    $('kProbeBody').innerHTML = `<tr><td colspan="4" class="empty-msg" style="color:var(--red);">${esc(e.message)}</td></tr>`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+window.applyKernelMethod = async function(method) {
+  $('kMethod').value = method;
+  await submitKernelApply();
+};
+
+async function submitKernelApply() {
+  const target = getKernelTargetPayload();
+  if (!target) { showToast('لطفاً ابتدا کد اتصال (TP2-...) سرور خارج را بالا پیست کنید', true); return; }
+  const btn = $('kApplyBtn');
+  btn.disabled = true;
+  try {
+    const portsRaw = $('kPorts').value.trim();
+    const res = await api('/api/hub/kernel/apply', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...target,
+        id: $('kId').value.trim(),
+        method: $('kMethod').value,
+        protocol: $('kProto').value,
+        ports: portsRaw ? portsRaw.split(',').map((s) => s.trim()).filter(Boolean) : []
+      })
+    });
+    const st = res.status || {};
+    if (st.online) {
+      showToast(`🚀 تانل کرنل ${st.method} روی هر دو سرور فعال شد! پینگ واقعی: ${st.rtt_ms} ms`);
+    } else {
+      showToast(`تانل کرنل ${st.method} ساخته شد ولی پینگ نرسید (ممکن است دیتاسنتر این پروتکل را ببندد — روش دیگر را تست کنید)`, true);
+    }
+    await refreshKernels();
+  } catch (e) {
+    showToast(e.message, true);
   } finally {
     btn.disabled = false;
   }
 }
 
-$('benchBtn').addEventListener('click', () => {
-  const code = $('pairCodeInput').value.trim();
-  if (!code) { showToast('لطفاً ابتدا کد اتصال (TP2-...) را وارد کنید', true); return; }
-  runBenchmark({ pairing_code: code, sni: $('pairSni').value.trim() });
-});
+$('kApplyBtn').addEventListener('click', () => submitKernelApply());
+
+window.removeKernel = async function(id, slot) {
+  if (!confirm(`حذف تانل کرنل "${id}" از هر دو سرور ایران و خارج؟`)) return;
+  try {
+    await api('/api/hub/kernel/remove', { method: 'POST', body: JSON.stringify({ id, slot }) });
+    showToast('تانل کرنل از هر دو سرور پاک شد');
+    await refreshKernels();
+  } catch (e) { showToast(e.message, true); }
+};
 
 function readPoolSelection() {
   const v = String($('pairPool').value || 'auto').trim().toLowerCase();
@@ -1231,7 +1500,7 @@ window.changePool = async function(nodeId, curPool, isAuto) {
 
 window.rebenchmarkPeer = function(nodeId) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  runBenchmark({ node_id: nodeId, sni: $('pairSni').value.trim() });
+  runBenchmark({ node_id: nodeId, sni: $('pairSni').value.trim(), profile: 'quick' });
 };
 
 window.removePeer = async function(nodeId) {

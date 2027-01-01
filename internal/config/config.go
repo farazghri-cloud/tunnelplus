@@ -59,13 +59,14 @@ type Config struct {
 	TLS       TLSConfig `yaml:"tls"`
 
 	// Hub-specific settings (Iran server)
-	Listen       string        `yaml:"listen,omitempty"`
-	AdminAPI     string        `yaml:"admin_api,omitempty"`
-	Decoy        DecoyConfig   `yaml:"decoy,omitempty"`
-	AllowedNodes []string      `yaml:"allowed_nodes,omitempty"`
-	PingInterval Duration      `yaml:"ping_interval,omitempty"`
-	Peers        []PeerConfig  `yaml:"peers,omitempty"`
-	Routes       []RouteConfig `yaml:"routes,omitempty"`
+	Listen        string               `yaml:"listen,omitempty"`
+	AdminAPI      string               `yaml:"admin_api,omitempty"`
+	Decoy         DecoyConfig          `yaml:"decoy,omitempty"`
+	AllowedNodes  []string             `yaml:"allowed_nodes,omitempty"`
+	PingInterval  Duration             `yaml:"ping_interval,omitempty"`
+	Peers         []PeerConfig         `yaml:"peers,omitempty"`
+	Routes        []RouteConfig        `yaml:"routes,omitempty"`
+	KernelTunnels []KernelTunnelConfig `yaml:"kernel_tunnels,omitempty"`
 
 	// Node-specific settings (Foreign server)
 	NodeID         string               `yaml:"node_id,omitempty"`
@@ -74,12 +75,40 @@ type Config struct {
 	ReconnectMin   Duration             `yaml:"reconnect_min,omitempty"`
 	ReconnectMax   Duration             `yaml:"reconnect_max,omitempty"`
 	ExtraListeners []NodeListenerConfig `yaml:"extra_listeners,omitempty"`
+	NodeKernels    []KernelTunnelConfig `yaml:"node_kernels,omitempty"`
 
 	// Built-in Web Dashboard & Agent API (both Iran Hub and Foreign Node)
 	Panel PanelConfig `yaml:"panel,omitempty"`
 
 	// Common forwarding timeouts
 	UDPTimeout Duration `yaml:"udp_timeout,omitempty"`
+}
+
+// KernelTunnelConfig persists a Layer-3 Linux kernel direct tunnel (gre, ipip, fou-gre, gue-ipip)
+// on either Iran (role="iran") or Foreign (role="foreign") so it auto-restores across reboots.
+type KernelTunnelConfig struct {
+	ID        string   `yaml:"id" json:"id"`
+	Method    string   `yaml:"method" json:"method"` // gre | ipip | fou-gre | gue-ipip
+	Role      string   `yaml:"role" json:"role"`     // iran | foreign
+	Slot      int      `yaml:"slot" json:"slot"`     // 1..250 -> 10.99.<slot>.1/30 <-> .2/30
+	LocalIP   string   `yaml:"local_ip" json:"local_ip"`
+	RemoteIP  string   `yaml:"remote_ip" json:"remote_ip"`
+	AgentAddr string   `yaml:"agent_addr,omitempty" json:"agent_addr,omitempty"`
+	Token     string   `yaml:"token,omitempty" json:"-"`
+	FOUPort   int      `yaml:"fou_port,omitempty" json:"fou_port,omitempty"`
+	MTU       int      `yaml:"mtu,omitempty" json:"mtu,omitempty"`
+	Protocol  string   `yaml:"protocol,omitempty" json:"protocol,omitempty"` // tcp | udp | both
+	Ports     []string `yaml:"ports,omitempty" json:"ports,omitempty"`
+}
+
+// IsValidKernelMethod reports whether m is one of the 4 supported Linux kernel direct tunnels.
+func IsValidKernelMethod(m string) bool {
+	switch m {
+	case "gre", "ipip", "fou-gre", "gue-ipip":
+		return true
+	default:
+		return false
+	}
 }
 
 // NodeListenerConfig defines an additional independent Direct-Mode listener on a Foreign Node
@@ -553,6 +582,9 @@ type listenTargetPair struct {
 	listenAddr string
 	targetAddr string
 }
+
+func (p listenTargetPair) ListenAddrString() string { return p.listenAddr }
+func (p listenTargetPair) TargetAddrString() string { return p.targetAddr }
 
 // ParsePortSpec parses port specifications:
 //   - "443"                     -> listen <bindIP>:443, target 127.0.0.1:443

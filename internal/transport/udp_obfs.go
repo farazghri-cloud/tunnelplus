@@ -391,7 +391,7 @@ func dialUDPObfs(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 
 	buf := make([]byte, 2048)
 	var handshook bool
-	for attempt := 0; attempt < 3 && !handshook; attempt++ {
+	for attempt := 0; attempt < 2 && !handshook; attempt++ {
 		if ctx.Err() != nil {
 			_ = uc.Close()
 			return nil, ctx.Err()
@@ -400,7 +400,7 @@ func dialUDPObfs(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 			_ = uc.Close()
 			return nil, fmt.Errorf("udp-obfs hello write: %w", werr)
 		}
-		_ = uc.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+		_ = uc.SetReadDeadline(time.Now().Add(900 * time.Millisecond))
 		n, rerr := uc.Read(buf)
 		if rerr != nil {
 			continue

@@ -565,6 +565,7 @@
           <h2 class="card-title">🚀 <span>تانل مستقیم کرنل لینوکس (GRE Direct / IPIP / FOU-GRE / GUE-IPIP)</span></h2>
           <div class="btn-row">
             <button class="btn btn-sm" type="button" id="kPresetWgBtn">🛡️ پیش‌فرض وایرگارد (51820 UDP)</button>
+            <button class="btn btn-sm" type="button" id="kPresetOvpnBtn">🔐 پیش‌فرض OpenVPN رنج پورت (1194-2090)</button>
             <button class="btn btn-sm" type="button" id="kRefreshBtn">🔄 بروزرسانی پینگ کرنل</button>
           </div>
         </div>
@@ -595,8 +596,8 @@
             </select>
           </div>
           <div>
-            <label>پورت‌های فوروارد (مثلاً 51820 یا 42144)</label>
-            <input id="kPorts" class="mono" value="51820" placeholder="51820 | 42144,2053" />
+            <label>پورت‌ها یا رنج پورت فوروارد (مثلاً 51820 یا 1194-2090)</label>
+            <input id="kPorts" class="mono" value="51820" placeholder="51820 | 1194-2090 | 1194-2090,2100-5000" />
           </div>
         </div>
 
@@ -1350,6 +1351,14 @@ $('kPresetWgBtn').addEventListener('click', () => {
   $('kProto').value = 'udp';
   $('kPorts').value = '51820';
   showToast('پیش‌فرض وایرگارد GRE Direct (51820 UDP) آماده شد!');
+});
+
+$('kPresetOvpnBtn').addEventListener('click', () => {
+  $('kMethod').value = 'gre';
+  $('kId').value = 'ovpn-gre';
+  $('kProto').value = 'both';
+  $('kPorts').value = '1194-2090';
+  showToast('پیش‌فرض OpenVPN رنج پورت 1194-2090 (TCP+UDP) آماده شد — نزدیک به ۹۰۰ کاربر خودکار!');
 });
 
 $('kRefreshBtn').addEventListener('click', () => refreshKernels());

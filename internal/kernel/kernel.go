@@ -237,9 +237,20 @@ func Apply(cfg config.KernelTunnelConfig) error {
 		"-j", "TCPMSS", "--clamp-mss-to-pmtu", "-m", "comment", "--comment", comment)
 
 	if cfg.Role == "iran" {
-		// DNAT each configured forwarded port over the kernel tunnel to Foreign's tunnel IP
+		// DNAT each configured forwarded port or port range over the kernel tunnel to Foreign's tunnel IP.
+		// Native ranges (e.g. "1194-2090" for multi-port OpenVPN panels like GassLight) compile down to a
+		// SINGLE O(1) iptables rule preserving exact destination ports!
 		protos := expandKernelProtos(cfg.Protocol)
 		for _, spec := range cfg.Ports {
+			if startP, endP, ok := parseKernelPortRange(spec); ok {
+				rangeArg := fmt.Sprintf("%d:%d", startP, endP)
+				for _, proto := range protos {
+					_ = runCmd("iptables", "-I", "INPUT", "-p", proto, "--dport", rangeArg, "-j", "ACCEPT", "-m", "comment", "--comment", comment)
+					_ = runCmd("iptables", "-t", "nat", "-A", "PREROUTING", "-p", proto, "--dport", rangeArg,
+						"-j", "DNAT", "--to-destination", peerTunIP, "-m", "comment", "--comment", comment)
+				}
+				continue
+			}
 			pairs, perr := config.ParsePortSpec(spec, "0.0.0.0")
 			if perr != nil {
 				continue
@@ -327,6 +338,29 @@ func expandKernelProtos(p string) []string {
 	default:
 		return []string{"tcp", "udp"}
 	}
+}
+
+// parseKernelPortRange parses a native port range like "1194-2090" or "1194:2090"
+// into (start, end, true) so iptables can forward thousands of ports in ONE single rule.
+func parseKernelPortRange(spec string) (int, int, bool) {
+	s := strings.TrimSpace(spec)
+	if s == "" || strings.Contains(s, "->") || strings.Contains(s, "=") {
+		return 0, 0, false
+	}
+	sep := "-"
+	if strings.Contains(s, ":") && !strings.Contains(s, "-") {
+		sep = ":"
+	}
+	if !strings.Contains(s, sep) {
+		return 0, 0, false
+	}
+	parts := strings.SplitN(s, sep, 2)
+	start, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	end, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil || start < 1 || end > 65535 || start >= end {
+		return 0, 0, false
+	}
+	return start, end, true
 }
 
 func runCmd(name string, args ...string) error {

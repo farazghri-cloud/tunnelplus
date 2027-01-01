@@ -77,4 +77,18 @@ func TestKernelHelpersAndValidation(t *testing.T) {
 	if recv.GREKey != sent.GREKey || recv.GREKey == 0 {
 		t.Fatalf("GREKey mismatch across JSON: got %d, want %d", recv.GREKey, sent.GREKey)
 	}
+
+	// Verify native single-rule iptables port range parsing (supports >1000 ports for OpenVPN panels)
+	if s, e, ok := parseKernelPortRange("1194-5000"); !ok || s != 1194 || e != 5000 {
+		t.Fatalf("parseKernelPortRange(1194-5000): got %d-%d ok=%v", s, e, ok)
+	}
+	if s, e, ok := parseKernelPortRange("1194:2090"); !ok || s != 1194 || e != 2090 {
+		t.Fatalf("parseKernelPortRange(1194:2090): got %d-%d ok=%v", s, e, ok)
+	}
+	if _, _, ok := parseKernelPortRange("51820"); ok {
+		t.Fatal("single port should not be parsed as range")
+	}
+	if _, _, ok := parseKernelPortRange("8443->443"); ok {
+		t.Fatal("arrow remap should not be parsed as range")
+	}
 }

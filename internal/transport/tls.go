@@ -159,12 +159,15 @@ func dialTLS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessi
 		return nil, fmt.Errorf("tls handshake %s: %w", cfg.HubAddr, err)
 	}
 
-	_ = tlsConn.SetDeadline(time.Now().Add(10 * time.Second))
+	stopWatch := context.AfterFunc(ctx, func() { _ = tlsConn.Close() })
+	_ = tlsConn.SetDeadline(handshakeDeadline(ctx, 10*time.Second))
 	if err := protocol.WriteHandshake(tlsConn, cfg.Token, cfg.NodeID, poolSlot); err != nil {
+		stopWatch()
 		_ = tlsConn.Close()
 		return nil, fmt.Errorf("tls handshake write: %w", err)
 	}
 	caps, err := protocol.ReadHandshakeReplyCaps(tlsConn)
+	stopWatch()
 	if err != nil {
 		_ = tlsConn.Close()
 		return nil, err

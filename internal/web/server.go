@@ -102,6 +102,7 @@ func newServer(mode string, panelCfg config.PanelConfig, h *hub.Hub, n *node.Nod
 	mux.HandleFunc("/api/hub/kernel/list", s.requireAuth(s.handleHubKernelList))
 	mux.HandleFunc("/api/hub/kernel/probe", s.requireAuth(s.handleHubKernelProbe))
 	mux.HandleFunc("/api/hub/kernel/apply", s.requireAuth(s.handleHubKernelApply))
+	mux.HandleFunc("/api/hub/kernel/update", s.requireAuth(s.handleHubKernelUpdate))
 	mux.HandleFunc("/api/hub/kernel/remove", s.requireAuth(s.handleHubKernelRemove))
 
 	// Node (Foreign) Panel APIs
@@ -276,10 +277,18 @@ func (s *Server) isRateLimited(ip string) bool {
 func (s *Server) recordLoginFailure(ip string) {
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
+	now := time.Now()
+	if len(s.loginFails) > 512 {
+		for k, v := range s.loginFails {
+			if !v.until.IsZero() && now.After(v.until) {
+				delete(s.loginFails, k)
+			}
+		}
+	}
 	a := s.loginFails[ip]
 	a.count++
 	if a.count >= 5 {
-		a.until = time.Now().Add(time.Minute)
+		a.until = now.Add(time.Minute)
 		a.count = 0
 	}
 	s.loginFails[ip] = a
@@ -1145,7 +1154,12 @@ func (s *Server) handleHubKernelApply(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if slot == 0 {
-		for cand := 1; cand <= 240; cand++ {
+		// Derive starting slot offset from Iran IP so two different Iran servers connecting via GRE/IPIP
+		// to the SAME Foreign server automatically pick non-overlapping slots (e.g. tpk73 vs tpk141)!
+		ipSum := sha256.Sum256([]byte("tp-slot-base:" + iranIP))
+		base := 1 + int(ipSum[0])%200
+		for offset := 0; offset < 240; offset++ {
+			cand := ((base - 1 + offset) % 240) + 1
 			if !usedSlots[cand] {
 				slot = cand
 				break
@@ -1247,6 +1261,73 @@ func (s *Server) handleHubKernelApply(w http.ResponseWriter, r *http.Request) {
 		"status": kernel.TunnelStatus{
 			KernelTunnelConfig: iranCfg,
 			Interface:          kernel.InterfaceName(slot),
+			TunnelIP:           locIP,
+			PeerIP:             peerIP,
+			Online:             online,
+			RTTMs:              rtt,
+			Error:              pingErr,
+		},
+	})
+}
+
+func (s *Server) handleHubKernelUpdate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || s.hub == nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	var req struct {
+		ID       string   `json:"id"`
+		Slot     int      `json:"slot"`
+		Protocol string   `json:"protocol"`
+		Ports    []string `json:"ports"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	cfgPath := s.hub.ConfigPath()
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	idx := -1
+	for i, kt := range cfg.KernelTunnels {
+		if (req.ID != "" && kt.ID == req.ID) || (req.Slot > 0 && kt.Slot == req.Slot) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		writeError(w, http.StatusNotFound, "kernel tunnel not found")
+		return
+	}
+
+	updated := cfg.KernelTunnels[idx]
+	if p := strings.ToLower(strings.TrimSpace(req.Protocol)); p == "tcp" || p == "udp" || p == "both" {
+		updated.Protocol = p
+	}
+	updated.Ports = cleanList(req.Ports)
+
+	if err := kernel.Apply(updated); err != nil {
+		writeError(w, http.StatusInternalServerError, "update kernel tunnel failed: "+err.Error())
+		return
+	}
+	cfg.KernelTunnels[idx] = updated
+	if err := config.Save(cfgPath, cfg); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, _ = s.hub.ReloadFromDisk()
+
+	online, rtt, pingErr := kernel.PingPeer(r.Context(), updated.Slot, "iran")
+	locIP, peerIP := kernel.TunnelIPs(updated.Slot, "iran")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true,
+		"status": kernel.TunnelStatus{
+			KernelTunnelConfig: updated,
+			Interface:          kernel.InterfaceName(updated.Slot),
 			TunnelIP:           locIP,
 			PeerIP:             peerIP,
 			Online:             online,

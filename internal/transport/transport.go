@@ -125,6 +125,18 @@ func isNodeAllowed(allow AllowFunc, nodeID string) bool {
 	return allow(nodeID)
 }
 
+// handshakeDeadline returns the tighter of ctx's deadline and now+fallback so every dialer
+// respects fast benchmark timeouts and user cancellation immediately.
+func handshakeDeadline(ctx context.Context, fallback time.Duration) time.Time {
+	dl := time.Now().Add(fallback)
+	if ctx != nil {
+		if cdl, ok := ctx.Deadline(); ok && cdl.Before(dl) {
+			return cdl
+		}
+	}
+	return dl
+}
+
 func defaultYamuxConfig() *yamux.Config {
 	cfg := yamux.DefaultConfig()
 	cfg.AcceptBacklog = 1024

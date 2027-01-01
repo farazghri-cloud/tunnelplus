@@ -288,22 +288,24 @@ func ProxyBidirectional(a, b net.Conn, tx, rx *atomic.Int64) {
 			}
 		}
 		srcTCP, _ := src.(*net.TCPConn)
-		var srcPending []byte
+		var srcUnwrapper RawTCPUnwrapper
 		if srcTCP == nil {
 			if u, ok := src.(RawTCPUnwrapper); ok {
 				if raw := u.RawTCPConn(); raw != nil {
 					srcTCP = raw
-					srcPending = u.DrainReadBuffer()
+					srcUnwrapper = u
 				}
 			}
 		}
 
 		if dstTCP != nil && srcTCP != nil {
-			if len(srcPending) > 0 {
-				wn, werr := dstTCP.Write(srcPending)
-				n += int64(wn)
-				if werr != nil {
-					err = werr
+			if srcUnwrapper != nil {
+				if srcPending := srcUnwrapper.DrainReadBuffer(); len(srcPending) > 0 {
+					wn, werr := dstTCP.Write(srcPending)
+					n += int64(wn)
+					if werr != nil {
+						err = werr
+					}
 				}
 			}
 			if err == nil {

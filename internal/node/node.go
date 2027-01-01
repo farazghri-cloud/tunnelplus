@@ -46,9 +46,10 @@ type PanelSnapshot struct {
 	CertPin        string                  `json:"cert_pin,omitempty"`
 	PublicIP       string                  `json:"public_ip,omitempty"`
 	PanelListen    string                  `json:"panel_listen,omitempty"`
-	PairingCode    string                  `json:"pairing_code,omitempty"`
-	ExtraListeners []ExtraListenerSnapshot `json:"extra_listeners,omitempty"`
-	UptimeSec      int64                   `json:"uptime_sec"`
+	PairingCode    string                      `json:"pairing_code,omitempty"`
+	ExtraListeners []ExtraListenerSnapshot     `json:"extra_listeners,omitempty"`
+	NodeKernels    []config.KernelTunnelConfig `json:"node_kernels,omitempty"`
+	UptimeSec      int64                       `json:"uptime_sec"`
 	ActivePool     int64                   `json:"active_pool"`
 	ActiveStreams  int64                   `json:"active_streams"`
 	BytesTX        int64                   `json:"bytes_tx"`
@@ -194,6 +195,7 @@ func (n *Node) Snapshot() PanelSnapshot {
 	n.cfgMu.RLock()
 	cfg := *n.cfg
 	extrasCfg := append([]config.NodeListenerConfig(nil), n.cfg.ExtraListeners...)
+	kernelsCfg := append([]config.KernelTunnelConfig(nil), n.cfg.NodeKernels...)
 	n.cfgMu.RUnlock()
 
 	dir := "reverse"
@@ -233,6 +235,7 @@ func (n *Node) Snapshot() PanelSnapshot {
 		PanelListen:    cfg.Panel.Listen,
 		PairingCode:    pairCode,
 		ExtraListeners: extras,
+		NodeKernels:    kernelsCfg,
 		UptimeSec:      int64(time.Since(n.startedAt).Seconds()),
 		ActivePool:     n.activeConns.Load(),
 		ActiveStreams:  n.activeStreams.Load(),

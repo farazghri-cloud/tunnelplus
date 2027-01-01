@@ -104,12 +104,15 @@ func dialUTLSWSS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 	}
 
 	conn := newWSConn(ws)
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	stopWatch := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	_ = conn.SetDeadline(handshakeDeadline(ctx, 10*time.Second))
 	if err := protocol.WriteHandshake(conn, cfg.Token, cfg.NodeID, poolSlot); err != nil {
+		stopWatch()
 		_ = conn.Close()
 		return nil, fmt.Errorf("utls-wss handshake write: %w", err)
 	}
 	caps, err := protocol.ReadHandshakeReplyCaps(conn)
+	stopWatch()
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -131,12 +134,15 @@ func dialUTLSTLS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 		return nil, err
 	}
 
-	_ = uConn.SetDeadline(time.Now().Add(10 * time.Second))
+	stopWatch := context.AfterFunc(ctx, func() { _ = uConn.Close() })
+	_ = uConn.SetDeadline(handshakeDeadline(ctx, 10*time.Second))
 	if err := protocol.WriteHandshake(uConn, cfg.Token, cfg.NodeID, poolSlot); err != nil {
+		stopWatch()
 		_ = uConn.Close()
 		return nil, fmt.Errorf("utls-tls handshake write: %w", err)
 	}
 	caps, err := protocol.ReadHandshakeReplyCaps(uConn)
+	stopWatch()
 	if err != nil {
 		_ = uConn.Close()
 		return nil, err

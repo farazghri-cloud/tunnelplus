@@ -1,768 +1,542 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TunnelPlus — پنل مدیریت هوشمند تانل</title>
-  <style>
-    :root {
-      --bg: #070d19;
-      --surface: #101827;
-      --surface-2: #172133;
-      --border: #24324a;
-      --text: #e5edf8;
-      --muted: #8fa3bf;
-      --primary: #38bdf8;
-      --primary-strong: #0284c7;
-      --green: #22c55e;
-      --green-bg: rgba(34, 197, 94, 0.14);
-      --red: #f43f5e;
-      --red-bg: rgba(244, 63, 94, 0.14);
-      --amber: #f59e0b;
-      --amber-bg: rgba(245, 158, 11, 0.14);
-      --violet: #a78bfa;
-      --radius: 14px;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: "Vazirmatn", "IRANSans", Tahoma, "Segoe UI", system-ui, -apple-system, sans-serif;
-      background: radial-gradient(circle at top right, #0f1f3a 0%, var(--bg) 55%);
-      color: var(--text);
-      min-height: 100vh;
-      line-height: 1.6;
-    }
-    .container {
-      max-width: 1180px;
-      margin: 0 auto;
-      padding: 20px 16px 48px;
-    }
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 22px;
-      padding: 14px 18px;
-      background: rgba(16, 24, 39, 0.85);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      backdrop-filter: blur(8px);
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .logo {
-      width: 40px;
-      height: 40px;
-      border-radius: 11px;
-      background: linear-gradient(135deg, #38bdf8, #6366f1);
-      display: grid;
-      place-items: center;
-      font-weight: 800;
-      font-size: 18px;
-      color: #fff;
-      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.25);
-    }
-    .brand h1 {
-      margin: 0;
-      font-size: 18px;
-      letter-spacing: 0.2px;
-    }
-    .brand small {
-      color: var(--muted);
-      font-size: 12px;
-    }
-    .topbar-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-    }
-    .badge.ok { color: var(--green); background: var(--green-bg); border-color: rgba(34,197,94,0.3); }
-    .badge.err { color: var(--red); background: var(--red-bg); border-color: rgba(244,63,94,0.3); }
-    .badge.warn { color: var(--amber); background: var(--amber-bg); border-color: rgba(245,158,11,0.35); }
-    .badge.info { color: var(--primary); background: rgba(56,189,248,0.12); border-color: rgba(56,189,248,0.3); }
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: currentColor;
-    }
-    .grid-4 {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 14px;
-      margin-bottom: 20px;
-    }
-    .kpi {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px 18px;
-    }
-    .kpi-label {
-      color: var(--muted);
-      font-size: 12px;
-      margin-bottom: 6px;
-    }
-    .kpi-value {
-      font-size: 22px;
-      font-weight: 700;
-      direction: ltr;
-      text-align: start;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 20px;
-      margin-bottom: 20px;
-    }
-    .card-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-bottom: 14px;
-    }
-    .card-title {
-      margin: 0;
-      font-size: 16px;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .card-sub {
-      color: var(--muted);
-      font-size: 13px;
-      margin: 0 0 14px;
-    }
-    .form-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 12px;
-      margin-bottom: 14px;
-    }
-    label {
-      display: block;
-      font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 5px;
-    }
-    input, select, textarea {
-      width: 100%;
-      padding: 10px 12px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--surface-2);
-      color: var(--text);
-      font-family: inherit;
-      font-size: 13px;
-      outline: none;
-      transition: border-color 0.15s;
-    }
-    input:focus, select:focus, textarea:focus {
-      border-color: var(--primary);
-    }
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      direction: ltr;
-      text-align: left;
-    }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      padding: 9px 15px;
-      border-radius: 10px;
-      border: 1px solid transparent;
-      font-family: inherit;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s;
-      color: #fff;
-      background: var(--surface-2);
-      border-color: var(--border);
-    }
-    .btn:hover:not(:disabled) { filter: brightness(1.12); transform: translateY(-1px); }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
-    .btn-primary { background: linear-gradient(135deg, #0ea5e9, #2563eb); border-color: transparent; }
-    .btn-success { background: linear-gradient(135deg, #16a34a, #15803d); border-color: transparent; }
-    .btn-danger { background: rgba(244, 63, 94, 0.16); color: #fda4af; border-color: rgba(244, 63, 94, 0.35); }
-    .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
-    .btn-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      align-items: center;
-    }
-    .table-wrap {
-      overflow-x: auto;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
-    }
-    th, td {
-      padding: 11px 10px;
-      border-bottom: 1px solid var(--border);
-      text-align: start;
-      white-space: nowrap;
-    }
-    th {
-      color: var(--muted);
-      font-size: 12px;
-      font-weight: 600;
-    }
-    tr:last-child td { border-bottom: none; }
-    .code-box {
-      background: #060b14;
-      border: 1px dashed var(--primary);
-      border-radius: 12px;
-      padding: 14px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 12px;
-      word-break: break-all;
-      direction: ltr;
-      text-align: left;
-      color: #7dd3fc;
-      margin-bottom: 12px;
-    }
-    .chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 11px;
-      border-radius: 10px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      font-size: 12px;
-      cursor: pointer;
-      user-select: none;
-    }
-    .chip input { width: auto; margin: 0; }
-    .chip.selected { border-color: var(--primary); background: rgba(56,189,248,0.14); }
-    .login-wrap {
-      min-height: 100vh;
-      display: grid;
-      place-items: center;
-      padding: 16px;
-    }
-    .login-card {
-      width: 100%;
-      max-width: 390px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 28px 24px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
-    }
-    .toast {
-      position: fixed;
-      bottom: 20px;
-      left: 50%;
-      transform: translateX(-50%);
-      padding: 11px 18px;
-      border-radius: 12px;
-      background: #1e293b;
-      border: 1px solid var(--primary);
-      color: #fff;
-      font-size: 13px;
-      font-weight: 600;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-      z-index: 9999;
-      display: none;
-    }
-    .hidden { display: none !important; }
-    .spinner {
-      width: 15px;
-      height: 15px;
-      border: 2px solid rgba(255,255,255,0.3);
-      border-top-color: #fff;
-      border-radius: 50%;
-      animation: spin 0.7s linear infinite;
-      display: inline-block;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .preview-bar {
-      padding: 10px 14px;
-      border-radius: 10px;
-      background: rgba(56,189,248,0.1);
-      border: 1px solid rgba(56,189,248,0.28);
-      font-size: 13px;
-      margin-bottom: 14px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      align-items: center;
-    }
-    .empty-msg {
-      color: var(--muted);
-      text-align: center;
-      padding: 22px;
-      font-size: 13px;
-    }
-  </style>
+  <link rel="stylesheet" href="/styles.css?v=310" />
 </head>
 <body>
 
   <!-- Login Screen -->
   <div id="loginView" class="login-wrap hidden">
     <div class="login-card">
-      <div class="brand" style="margin-bottom:20px;justify-content:center;">
+      <div class="brand" style="margin-bottom: 18px;">
         <div class="logo">T+</div>
         <div>
-          <h1>TunnelPlus</h1>
-          <small id="loginSubtitle">ورود به پنل مدیریت تانل</small>
+          <div class="brand-title">TunnelPlus</div>
+          <div class="brand-sub" data-i18n="loginSub">ورود به پنل مدیریت تانل</div>
         </div>
       </div>
       <form id="loginForm">
-        <div style="margin-bottom:12px;">
+        <div style="margin-bottom: 12px;">
           <label data-i18n="username">نام کاربری</label>
           <input id="loginUser" value="admin" autocomplete="username" required />
         </div>
-        <div style="margin-bottom:16px;">
+        <div style="margin-bottom: 16px;">
           <label data-i18n="password">رمز عبور</label>
           <input id="loginPass" type="password" autocomplete="current-password" required />
         </div>
-        <div id="loginErr" style="color:var(--red);font-size:12px;margin-bottom:10px;" class="hidden"></div>
+        <div id="loginErr" class="hidden" style="color:#fca5a5;font-size:12.5px;margin-bottom:12px;"></div>
         <button class="btn btn-primary" style="width:100%;" type="submit" data-i18n="loginBtn">ورود به پنل</button>
       </form>
     </div>
   </div>
 
   <!-- Main App -->
-  <div id="appView" class="container hidden">
+  <div id="appView" class="wrap hidden">
     <header class="topbar">
       <div class="brand">
         <div class="logo">T+</div>
         <div>
-          <h1>TunnelPlus <span id="appVersion" style="font-size:12px;color:var(--muted);font-weight:500;"></span></h1>
-          <small id="roleLabel">...</small>
+          <div class="brand-title">
+            <span>TunnelPlus</span>
+            <span id="verTag" class="ver-pill mono">v3.1.0</span>
+            <span id="roleBadge" class="role-pill role-hub">IRAN HUB</span>
+          </div>
+          <div class="brand-sub" id="topSub">...</div>
         </div>
       </div>
-      <div class="topbar-actions">
-        <span id="roleBadge" class="badge info"></span>
+      <div class="top-actions">
         <button class="btn btn-sm" id="langBtn" type="button">EN</button>
-        <button class="btn btn-sm" id="refreshBtn" type="button" data-i18n="refresh">بروزرسانی</button>
+        <button class="btn btn-sm" id="refreshBtn" type="button">🔄 <span data-i18n="refresh">بروزرسانی</span></button>
         <button class="btn btn-sm btn-danger" id="logoutBtn" type="button" data-i18n="logout">خروج</button>
       </div>
     </header>
 
-    <!-- ================= IRAN HUB VIEW ================= -->
-    <div id="hubView" class="hidden">
-      <div class="grid-4">
-        <div class="kpi">
-          <div class="kpi-label" data-i18n="kpiOnline">سرورهای خارج آنلاین</div>
-          <div class="kpi-value" id="hubOnlineCount">0 / 0</div>
+    <!-- ===================== IRAN HUB VIEW ===================== -->
+    <main id="hubView" class="hidden">
+      <!-- Live KPI Summary -->
+      <section class="stats-grid">
+        <div class="stat green">
+          <div class="stat-label" data-i18n="statNodes">تانل‌های فعال</div>
+          <div class="stat-val" id="hStatNodes">0</div>
+          <div class="stat-sub" id="hStatNodesSub">کرنل + ضد فیلتر</div>
         </div>
-        <div class="kpi">
-          <div class="kpi-label" data-i18n="kpiStreams">استریم‌های فعال</div>
-          <div class="kpi-value" id="hubStreams">0</div>
+        <div class="stat">
+          <div class="stat-label" data-i18n="statStreams">اتصالات زنده (Streams)</div>
+          <div class="stat-val mono" id="hStatStreams">0</div>
+          <div class="stat-sub" id="hStatUptime">آپتایم: -</div>
         </div>
-        <div class="kpi">
-          <div class="kpi-label" data-i18n="kpiTraffic">ترافیک کل (ارسال / دریافت)</div>
-          <div class="kpi-value" id="hubTraffic" style="font-size:17px;">0 B / 0 B</div>
+        <div class="stat violet">
+          <div class="stat-label" data-i18n="statTraffic">ترافیک کل (ارسال / دریافت)</div>
+          <div class="stat-val mono" id="hStatTraffic">0 B / 0 B</div>
+          <div class="stat-sub" data-i18n="statTrafficSub">تانل‌های رمزنگاری‌شده</div>
         </div>
-        <div class="kpi">
-          <div class="kpi-label" data-i18n="kpiUptime">مدت فعالیت</div>
-          <div class="kpi-value" id="hubUptime">0s</div>
+        <div class="stat amber">
+          <div class="stat-label" data-i18n="statRoutes">پورت‌های فوروارد فعال</div>
+          <div class="stat-val mono" id="hStatRoutes">0</div>
+          <div class="stat-sub" id="hStatPublicIP">-</div>
         </div>
-      </div>
+      </section>
 
-      <!-- Smart Pairing & Auto-Benchmark -->
-      <section class="card">
-        <div class="card-head">
-          <h2 class="card-title">⚡ <span data-i18n="pairTitle">اتصال سرور خارج جدید + تست هوشمند بهترین تانل</span></h2>
-        </div>
-        <p class="card-sub" data-i18n="pairSub">
-          کد اتصال (TP2-...) را از پنل سرور خارج کپی و اینجا پیست کنید؛ سپس روی «تست هوشمند» بزنید تا بهترین پروتکل را خودکار پیدا و با ۱ کلیک وصل کند.
-        </p>
+      <!-- Clean Pill Tabs -->
+      <nav class="tabs" id="hubTabs">
+        <button class="tab-btn active" type="button" data-tab="overview">
+          📊 <span data-i18n="tabOverview">داشبورد</span>
+          <span class="tab-count" id="tabCountOverview">0</span>
+        </button>
+        <button class="tab-btn" type="button" data-tab="connect">
+          ➕ <span data-i18n="tabConnect">اتصال سرور جدید</span>
+        </button>
+        <button class="tab-btn" type="button" data-tab="ports">
+          🔀 <span data-i18n="tabPorts">پورت فورواردینگ</span>
+          <span class="tab-count" id="tabCountPorts">0</span>
+        </button>
+        <button class="tab-btn" type="button" data-tab="guide">
+          📚 <span data-i18n="tabGuide">راهنمای پروتکل‌ها</span>
+        </button>
+      </nav>
 
-        <div style="margin-bottom:12px;">
-          <label data-i18n="pairingCodeLabel">کد اتصال سرور خارج (Pairing Code)</label>
-          <textarea id="pairCodeInput" rows="2" class="mono" placeholder="TP2-eyJ2IjoyLCJpZCI6..."></textarea>
-        </div>
-
-        <div id="pairPreview" class="preview-bar hidden"></div>
-
-        <div class="form-grid">
-          <div>
-            <label data-i18n="customId">نام دلخواه سرور خارج (اختیاری)</label>
-            <input id="pairNodeId" class="mono" placeholder="de-1 / nl-1 / wg-1" />
+      <!-- TAB 1: OVERVIEW -->
+      <div id="tab-overview" class="tab-panel">
+        <!-- Active Kernel Direct Tunnels -->
+        <section class="card accent-green">
+          <div class="card-head">
+            <h2 class="card-title">🚀 <span data-i18n="ovKernelTitle">تانل‌های مستقیم کرنل (GRE / IPIP / FOU / GUE)</span></h2>
+            <div class="btn-row">
+              <button class="btn btn-sm" type="button" id="ovKernelRefreshBtn">🔄 <span data-i18n="refreshPing">تست پینگ</span></button>
+              <button class="btn btn-sm btn-success" type="button" id="ovAddKernelBtn">➕ <span data-i18n="addKernel">افزودن GRE / کرنل</span></button>
+            </div>
           </div>
-          <div>
-            <label>SNI</label>
-            <input id="pairSni" class="mono" value="aparat.com" />
-          </div>
-          <div>
-            <label data-i18n="poolSize">تعداد کانال موازی (Pool)</label>
-            <select id="pairPool">
-              <option value="auto" selected>🤖 خودکار هوشمند (Auto — پیشنهادی)</option>
-              <option value="8">دستی: 8 کانال</option>
-              <option value="12">دستی: 12 کانال</option>
-              <option value="16">دستی: 16 کانال</option>
-              <option value="24">دستی: 24 کانال</option>
-              <option value="32">دستی: 32 کانال</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="btn-row">
-          <button class="btn btn-primary" id="benchQuickBtn" type="button">
-            ⚡ <span>تست سریع (۶ پروتکل برتر ~۸ثانیه)</span>
-          </button>
-          <button class="btn" id="benchWgBtn" type="button" style="border-color:var(--violet);color:#ddd6fe;">
-            🛡️ <span>تست وایرگارد (~۷ثانیه)</span>
-          </button>
-          <button class="btn" id="benchKernelJumpBtn" type="button" style="border-color:var(--green);color:#86efac;">
-            🚀 <span>تست GRE / کرنل (~۴ثانیه)</span>
-          </button>
-          <button class="btn" id="benchBtn" type="button">
-            🔬 <span>تست کامل (۱۸ پروتکل)</span>
-          </button>
-          <button class="btn btn-danger hidden" id="benchStopBtn" type="button">
-            ⏹ <span>توقف</span>
-          </button>
-          <button class="btn btn-success" id="quickConnectBtn" type="button">
-            🔗 <span data-i18n="quickConnect">اتصال مستقیم با تنظیمات فعلی</span>
-          </button>
-        </div>
-
-        <div id="benchBox" class="hidden" style="margin-top:16px;">
-          <div id="benchProgress" class="preview-bar hidden" style="margin-bottom:10px;"></div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th data-i18n="colProto">پروتکل</th>
+                  <th data-i18n="colNameIface">نام / اینترفیس</th>
+                  <th data-i18n="colMethod">روش</th>
+                  <th data-i18n="colForeign">سرور خارج</th>
+                  <th data-i18n="colTunnelIP">آی‌پی تانل</th>
+                  <th data-i18n="colPorts">پورت‌ها</th>
+                  <th data-i18n="colPing">پینگ</th>
                   <th data-i18n="colStatus">وضعیت</th>
-                  <th data-i18n="colPing">پینگ (RTT)</th>
-                  <th data-i18n="colSpeed">سرعت واقعی</th>
                   <th data-i18n="colAction">عملیات</th>
                 </tr>
               </thead>
-              <tbody id="benchBody"></tbody>
+              <tbody id="kernelsBody"></tbody>
             </table>
           </div>
+        </section>
+
+        <!-- Active Userspace Anti-DPI Tunnels -->
+        <section class="card accent-blue">
+          <div class="card-head">
+            <h2 class="card-title">🛡️ <span data-i18n="ovPeersTitle">تانل‌های ضد فیلتر و ضد DPI (V2Ray / Direct / Mux)</span></h2>
+            <div class="btn-row">
+              <button class="btn btn-sm btn-primary" type="button" id="ovAddPeerBtn">➕ <span data-i18n="addPeer">افزودن سرور ضد فیلتر</span></button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Node ID</th>
+                  <th data-i18n="colAddr">آدرس خارج</th>
+                  <th data-i18n="colProto">پروتکل</th>
+                  <th>Pool</th>
+                  <th data-i18n="colPing">پینگ</th>
+                  <th>Streams</th>
+                  <th>TX / RX</th>
+                  <th data-i18n="colStatus">وضعیت</th>
+                  <th data-i18n="colAction">عملیات</th>
+                </tr>
+              </thead>
+              <tbody id="peersBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 2: CONNECT & SMART TEST -->
+      <div id="tab-connect" class="tab-panel hidden">
+        <!-- Step 1: Pairing Code -->
+        <section class="card accent-blue">
+          <div class="card-head">
+            <h2 class="card-title"><span class="step-num">1</span> <span data-i18n="step1Title">کد اتصال سرور خارج را وارد کنید</span></h2>
+          </div>
+          <p class="card-sub" data-i18n="step1Sub">
+            کد <span class="mono">TP2-...</span> را از پنل سرور خارج کپی کنید و اینجا پیست کنید.
+          </p>
+          <textarea id="pairCodeInput" class="mono" placeholder="TP2-eyJ2IjoyLCJpZCI6..."></textarea>
+          <div id="codePreview" class="preview-bar hidden"></div>
+        </section>
+
+        <!-- Step 2: Tunnel Type Selector -->
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title"><span class="step-num">2</span> <span data-i18n="step2Title">نوع تانل را انتخاب کنید</span></h2>
+          </div>
+
+          <div class="mode-switch">
+            <button type="button" class="mode-card active-green" id="modeKernelBtn">
+              <div class="mode-card-title">🚀 <span data-i18n="modeKernelTitle">تانل مستقیم کرنل (GRE / IPIP / FOU / GUE)</span></div>
+              <div class="mode-card-desc" data-i18n="modeKernelDesc">
+                <strong>بهترین برای WireGuard و OpenVPN (رنج پورت)</strong> — ۰٪ مصرف CPU و رم، پینگ خامِ سرور، بدون تداخل با پورت 8443، تنظیم خودکار هر دو سرور با ۱ کلیک!
+              </div>
+            </button>
+            <button type="button" class="mode-card" id="modeAntiDpiBtn">
+              <div class="mode-card-title">🛡️ <span data-i18n="modeAntiDpiTitle">تانل ضد فیلتر و ضد DPI (۱۸ پروتکل)</span></div>
+              <div class="mode-card-desc" data-i18n="modeAntiDpiDesc">
+                <strong>بهترین برای V2Ray و مسیرهایی که GRE بسته است</strong> — Stealth TCP، Chrome uTLS Direct، FakeTLS، KCP و تست هوشمند زنده + Auto-Pool خودکار!
+              </div>
+            </button>
+          </div>
+
+          <!-- Sub-panel A: Kernel Direct Setup -->
+          <div id="connectKernelPanel">
+            <div class="btn-row" style="margin-bottom: 14px;">
+              <span class="small muted" data-i18n="quickPresets">پیش‌فرض‌های آماده:</span>
+              <button class="btn btn-sm" type="button" id="kPresetWgBtn">🛡️ وایرگارد (51820 UDP)</button>
+              <button class="btn btn-sm" type="button" id="kPresetOvpnBtn">🔐 OpenVPN رنج پورت (1194-2090)</button>
+              <button class="btn btn-sm" type="button" id="kPresetV2Btn">🌐 V2Ray (443 TCP+UDP)</button>
+            </div>
+
+            <div class="form-grid">
+              <div>
+                <label data-i18n="kMethodLbl">روش کرنل</label>
+                <select id="kMethod">
+                  <option value="gre" selected>🚀 GRE Direct (IP Proto 47 — بهترین برای وایرگارد و OpenVPN)</option>
+                  <option value="ipip">🚀 IPIP Direct (IP Proto 4 — کمترین سربار)</option>
+                  <option value="fou-gre">⚡ FOU-GRE (GRE داخل UDP)</option>
+                  <option value="gue-ipip">⚡ GUE-IPIP (IPIP داخل UDP)</option>
+                </select>
+              </div>
+              <div>
+                <label data-i18n="kIdLbl">نام دلخواه تانل (انگلیسی)</label>
+                <input id="kId" class="mono" placeholder="wg-gre / ovpn-gre" />
+              </div>
+              <div>
+                <label data-i18n="kProtoLbl">پروتکل پورت فوروارد</label>
+                <select id="kProto">
+                  <option value="udp" selected>فقط UDP (وایرگارد 51820)</option>
+                  <option value="both">TCP + UDP (OpenVPN / V2Ray)</option>
+                  <option value="tcp">فقط TCP</option>
+                </select>
+              </div>
+              <div>
+                <label data-i18n="kPortsLbl">پورت‌ها یا رنج پورت</label>
+                <input id="kPorts" class="mono" value="51820" placeholder="51820 | 1194-2090 | 1194-2090,2100-5000" />
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button class="btn btn-primary" id="kProbeBtn" type="button">⚡ <span data-i18n="kProbeBtn">تست سریع GRE / IPIP / FOU / GUE (~۴ ثانیه)</span></button>
+              <button class="btn btn-success" id="kApplyBtn" type="button">🚀 <span data-i18n="kApplyBtn">راه‌اندازی ۱-کلیکی روی هر دو سرور</span></button>
+            </div>
+
+            <div id="kProbeBox" class="hidden" style="margin-top: 16px;">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th data-i18n="colMethod">روش کرنل</th>
+                      <th data-i18n="colStatus">وضعیت</th>
+                      <th data-i18n="colPing">پینگ واقعی (RTT)</th>
+                      <th data-i18n="colAction">عملیات</th>
+                    </tr>
+                  </thead>
+                  <tbody id="kProbeBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-panel B: Anti-DPI 18-Protocol Smart Benchmark -->
+          <div id="connectAntiDpiPanel" class="hidden">
+            <div class="form-grid">
+              <div>
+                <label data-i18n="customName">نام دلخواه سرور خارج (اختیاری)</label>
+                <input id="pairNodeName" class="mono" placeholder="de-1 / nl-1 / v2-1" />
+              </div>
+              <div>
+                <label>SNI</label>
+                <input id="pairSni" class="mono" value="aparat.com" />
+              </div>
+              <div>
+                <label data-i18n="poolSize">تعداد کانال موازی (Pool)</label>
+                <select id="pairPool">
+                  <option value="auto" selected>🤖 خودکار هوشمند (Auto — پیشنهادی)</option>
+                  <option value="8">دستی: 8 کانال</option>
+                  <option value="12">دستی: 12 کانال</option>
+                  <option value="16">دستی: 16 کانال</option>
+                  <option value="24">دستی: 24 کانال</option>
+                  <option value="32">دستی: 32 کانال</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button class="btn btn-primary" id="benchQuickBtn" type="button">⚡ <span>تست سریع (۶ پروتکل برتر ~۸ثانیه)</span></button>
+              <button class="btn btn-violet" id="benchWgBtn" type="button">🛡️ <span>تست وایرگارد (~۷ثانیه)</span></button>
+              <button class="btn" id="benchBtn" type="button">🔬 <span>تست کامل (۱۸ پروتکل)</span></button>
+              <button class="btn btn-danger hidden" id="benchStopBtn" type="button">⏹ <span>توقف</span></button>
+              <button class="btn btn-success" id="quickConnectBtn" type="button">🔗 <span data-i18n="quickConnect">اتصال مستقیم با تنظیمات فعلی</span></button>
+            </div>
+
+            <div id="benchBox" class="hidden" style="margin-top: 16px;">
+              <div id="benchProgress" class="preview-bar hidden" style="margin-bottom: 10px;"></div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th data-i18n="colProto">پروتکل</th>
+                      <th data-i18n="colStatus">وضعیت</th>
+                      <th data-i18n="colPing">پینگ (RTT)</th>
+                      <th data-i18n="colSpeed">سرعت واقعی</th>
+                      <th data-i18n="colAction">عملیات</th>
+                    </tr>
+                  </thead>
+                  <tbody id="benchBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 3: PORT FORWARDING -->
+      <div id="tab-ports" class="tab-panel hidden">
+        <div class="info-banner" data-i18n="portsInfo">
+          💡 <strong>راهنمای سریع:</strong> پورت‌های تانل‌های <strong>ضد فیلتر (V2Ray / Direct / Mux)</strong> را از فرم پایین اضافه کنید. پورت‌ها یا رنج پورت‌های تانل‌های <strong>کرنل (GRE / IPIP)</strong> هم در جدول دوم با دکمه <strong>✏️ ویرایش پورت</strong> قابل تغییرند.
+        </div>
+
+        <!-- Userspace Route Manager -->
+        <section class="card accent-blue">
+          <div class="card-head">
+            <h2 class="card-title">🔀 <span data-i18n="routesTitle">قوانین پورت فورواردینگ تانل‌های ضد فیلتر (بدون قطعی)</span></h2>
+            <div class="btn-row">
+              <button class="btn btn-sm" type="button" id="presetWgBtn">🛡️ وایرگارد (51820 UDP)</button>
+              <button class="btn btn-sm" type="button" id="presetOvpnBtn">🔐 OpenVPN (1194-1294)</button>
+            </div>
+          </div>
+
+          <form id="routeForm">
+            <div class="form-grid">
+              <div>
+                <label data-i18n="routeName">نام قانون (انگلیسی)</label>
+                <input id="routeName" class="mono" placeholder="germany / v2ray" required />
+              </div>
+              <div>
+                <label data-i18n="routeProto">پروتکل</label>
+                <select id="routeProto">
+                  <option value="both">TCP + UDP (پیشنهادی)</option>
+                  <option value="tcp">فقط TCP</option>
+                  <option value="udp">فقط UDP (وایرگارد)</option>
+                </select>
+              </div>
+              <div>
+                <label data-i18n="routePorts">پورت‌ها (تکی، کاما، تغییر پورت یا رنج)</label>
+                <input id="routePorts" class="mono" placeholder="42144 | 2053,2083 | 8443->443" required />
+              </div>
+              <div id="strategyWrap" class="hidden">
+                <label data-i18n="routeStrategy">استراتژی چندسروره</label>
+                <select id="routeStrategy">
+                  <option value="failover">Failover (پشتیبان خودکار)</option>
+                  <option value="least-rtt">Least-RTT (کمترین پینگ)</option>
+                  <option value="round-robin">Round-Robin (تقسیم بار)</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="margin-bottom: 14px;">
+              <label data-i18n="selectNodes">انتخاب سرور(های) خارج مقصد:</label>
+              <div id="routeNodeChips" class="chips"></div>
+            </div>
+
+            <button class="btn btn-primary" type="submit">➕ <span data-i18n="saveRoute">ذخیره و فعال‌سازی فوری</span></button>
+          </form>
+
+          <div class="table-wrap" style="margin-top: 18px;">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="routeName">نام</th>
+                  <th data-i18n="colTargets">سرور(های) خارج</th>
+                  <th data-i18n="colProto">پروتکل</th>
+                  <th data-i18n="colPorts">پورت‌ها</th>
+                  <th data-i18n="colAction">عملیات</th>
+                </tr>
+              </thead>
+              <tbody id="routesBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Kernel Ports Summary -->
+        <section class="card accent-green">
+          <div class="card-head">
+            <h2 class="card-title">🚀 <span data-i18n="kernelPortsTitle">پورت‌های فوروارد شده روی تانل‌های کرنل (GRE / IPIP)</span></h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="colNameIface">نام / اینترفیس</th>
+                  <th data-i18n="colMethod">روش</th>
+                  <th data-i18n="colForeign">سرور خارج</th>
+                  <th data-i18n="colProto">پروتکل</th>
+                  <th data-i18n="colPorts">پورت‌ها / رنج</th>
+                  <th data-i18n="colAction">عملیات</th>
+                </tr>
+              </thead>
+              <tbody id="kernelPortsBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 4: PROTOCOLS GUIDE -->
+      <div id="tab-guide" class="tab-panel hidden">
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">📚 <span data-i18n="guideTitle">کدام پروتکل برای چه کاری بهترین است؟</span></h2>
+          </div>
+          <div class="guide-grid">
+            <div class="guide-box" style="border-color: rgba(34,197,94,0.35);">
+              <h3>🚀 تانل مستقیم کرنل (لایه ۳)</h3>
+              <ul>
+                <li><strong>GRE Direct (پیشنهادی شماره ۱):</strong> ۰٪ مصرف CPU و رم، پینگ خامِ سرور. عالی برای <strong>WireGuard (51820)</strong> و <strong>OpenVPN رنج پورت (1194-2090)</strong>.</li>
+                <li><strong>IPIP Direct:</strong> سبک‌ترین سربار (۲۰ بایت)، مناسب مسیرهایی که پروتکل IP 4 باز است.</li>
+                <li><strong>FOU-GRE / GUE-IPIP:</strong> بسته‌بندی GRE/IPIP داخل UDP برای عبور از بلاک Proto 47/4.</li>
+              </ul>
+            </div>
+            <div class="guide-box" style="border-color: rgba(56,189,248,0.35);">
+              <h3>⚡ تانل‌های ۱-به-۱ پرسرعت (Zero-HoL)</h3>
+              <ul>
+                <li><strong>utls-direct / utls-wss-direct:</strong> بهترین برای <strong>V2Ray</strong>! هر کاربر سوکت مستقل Chrome TLS 1.3 خودش را دارد (بدون کندی صف).</li>
+                <li><strong>ws-direct:</strong> وب‌سوکت HTTP + رمزنگاری AES-256-GCM بدون TLS (ضد فیلتر TLS).</li>
+                <li><strong>raw-direct / tcp-direct:</strong> کمترین پینگ و بالاترین سرعت آپلود با Linux Zero-Copy Splice.</li>
+              </ul>
+            </div>
+            <div class="guide-box" style="border-color: rgba(168,85,247,0.35);">
+              <h3>🥷 ضد فیلتر شدید (Anti-DPI Stealth)</h3>
+              <ul>
+                <li><strong>tcp-stealth:</strong> طول فریم رمزنگاری‌شده + تکه‌تکه کردن اولیه + پدینگ تصادفی (بدون هیچ امضای DPI).</li>
+                <li><strong>tls-frag:</strong> تکه‌تکه کردن ClientHello کروم (20–44 بایت) برای دور زدن فیلتر SNI.</li>
+                <li><strong>faketls:</strong> شبیه‌سازی کامل رکوردهای TLS 1.3 بدون نیاز به گواهی واقعی (1-RTT).</li>
+              </ul>
+            </div>
+            <div class="guide-box" style="border-color: rgba(245,158,11,0.35);">
+              <h3>🛡️ پروتکل‌های UDP و مالتی‌پلکس</h3>
+              <ul>
+                <li><strong>udp-obfs / kcp-fast:</strong> مخصوص WireGuard و بازی در مسیرهایی که UDP باز ولی GRE بسته است.</li>
+                <li><strong>quic / kcp-mux:</strong> مقاوم در برابر پکت‌لاس شدید (KCP دارای FEC 10+3).</li>
+                <li><strong>h2-mux / utls-wss / wss-mux:</strong> مالتی‌پلکس کلاسیک با مصرف تعداد کم کانکشن TCP.</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ===================== FOREIGN NODE VIEW ===================== -->
+    <main id="nodeView" class="hidden">
+      <section class="stats-grid">
+        <div class="stat violet">
+          <div class="stat-label">Node ID</div>
+          <div class="stat-val mono" id="nStatId">-</div>
+          <div class="stat-sub" id="nStatIP">-</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label" data-i18n="nodePortProto">پورت و پروتکل اصلی</div>
+          <div class="stat-val mono" id="nStatListen">-</div>
+          <div class="stat-sub" id="nStatUptime">-</div>
+        </div>
+        <div class="stat green">
+          <div class="stat-label" data-i18n="nodeConns">کانال‌های متصل از ایران</div>
+          <div class="stat-val mono" id="nStatConns">0</div>
+          <div class="stat-sub" id="nStatStreams">Streams: 0</div>
+        </div>
+        <div class="stat amber">
+          <div class="stat-label" data-i18n="statTraffic">ترافیک کل</div>
+          <div class="stat-val mono" id="nStatTraffic">0 B / 0 B</div>
+          <div class="stat-sub">TX / RX</div>
         </div>
       </section>
 
-      <!-- Connected Foreign Servers -->
-      <section class="card">
+      <!-- Pairing Code -->
+      <section class="card accent-blue">
         <div class="card-head">
-          <h2 class="card-title">🌍 <span data-i18n="foreignListTitle">سرورهای خارج متصل به این سرور ایران</span></h2>
+          <h2 class="card-title">🔑 <span data-i18n="pairCodeTitle">کد اتصال به سرور ایران (Pairing Code)</span></h2>
+          <span class="badge ok"><span class="dot"></span><span data-i18n="readyToPair">آماده اتصال و تست هوشمند</span></span>
+        </div>
+        <p class="card-sub" data-i18n="pairCodeSub">
+          این کد را کپی کنید و داخل پنل سرور ایران در تب «➕ اتصال سرور جدید» پیست کنید.
+        </p>
+        <div id="nodePairCode" class="code-box">-</div>
+        <button class="btn btn-primary" id="copyCodeBtn" type="button">📋 <span data-i18n="copyCode">کپی کد اتصال</span></button>
+      </section>
+
+      <!-- Active Kernel Tunnels on Foreign Node -->
+      <section class="card accent-green">
+        <div class="card-head">
+          <h2 class="card-title">🚀 <span>تانل‌های مستقیم کرنل فعال روی این سرور خارج</span></h2>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Node ID</th>
-                <th data-i18n="colAddr">آدرس خارج</th>
-                <th data-i18n="colProto">پروتکل</th>
-                <th>Pool</th>
-                <th data-i18n="colPing">پینگ</th>
-                <th>Streams</th>
-                <th>TX / RX</th>
-                <th data-i18n="colStatus">وضعیت</th>
-                <th data-i18n="colAction">عملیات</th>
-              </tr>
-            </thead>
-            <tbody id="nodesBody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Port Forwarding Manager -->
-      <section class="card">
-        <div class="card-head">
-          <h2 class="card-title">🔀 <span data-i18n="routesTitle">مدیریت پورت فورواردینگ (بدون قطعی)</span></h2>
-          <div class="btn-row">
-            <button class="btn btn-sm" type="button" id="presetWgBtn">🛡️ <span data-i18n="presetWg">پیش‌فرض وایرگارد (51820 UDP)</span></button>
-          </div>
-        </div>
-
-        <form id="routeForm">
-          <div class="form-grid">
-            <div>
-              <label data-i18n="routeName">نام قانون (انگلیسی)</label>
-              <input id="routeName" class="mono" placeholder="germany / wireguard" required />
-            </div>
-            <div>
-              <label data-i18n="routeProto">پروتکل</label>
-              <select id="routeProto">
-                <option value="both">TCP + UDP (پیشنهادی)</option>
-                <option value="tcp">فقط TCP</option>
-                <option value="udp">فقط UDP (وایرگارد)</option>
-              </select>
-            </div>
-            <div>
-              <label data-i18n="routePorts">پورت‌ها (تکی، چندتایی با کاما، تغییر پورت یا رنج)</label>
-              <input id="routePorts" class="mono" placeholder="42144  |  2053,2083  |  8443->443" required />
-            </div>
-            <div id="strategyWrap" class="hidden">
-              <label data-i18n="routeStrategy">استراتژی چندسروره</label>
-              <select id="routeStrategy">
-                <option value="failover">Failover (پشتیبان خودکار)</option>
-                <option value="least-rtt">Least-RTT (کمترین پینگ)</option>
-                <option value="round-robin">Round-Robin (تقسیم بار)</option>
-              </select>
-            </div>
-          </div>
-
-          <div style="margin-bottom:14px;">
-            <label data-i18n="selectNodes">انتخاب سرور(های) خارج مقصد:</label>
-            <div id="routeNodeChips" class="chips"></div>
-          </div>
-
-          <button class="btn btn-primary" type="submit">➕ <span data-i18n="saveRoute">ذخیره و فعال‌سازی فوری</span></button>
-        </form>
-
-        <div class="table-wrap" style="margin-top:18px;">
-          <table>
-            <thead>
-              <tr>
-                <th data-i18n="routeName">نام</th>
-                <th data-i18n="colTargets">سرور(های) خارج</th>
-                <th data-i18n="colProto">پروتکل</th>
-                <th data-i18n="colPorts">پورت‌ها</th>
-                <th data-i18n="colAction">عملیات</th>
-              </tr>
-            </thead>
-            <tbody id="routesBody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Kernel Direct Tunnels (GRE Direct / IPIP / FOU-GRE / GUE-IPIP) -->
-      <section class="card" id="kernelCard" style="border-color: rgba(34, 197, 94, 0.35);">
-        <div class="card-head">
-          <h2 class="card-title">🚀 <span>تانل مستقیم کرنل لینوکس (GRE Direct / IPIP / FOU-GRE / GUE-IPIP)</span></h2>
-          <div class="btn-row">
-            <button class="btn btn-sm" type="button" id="kPresetWgBtn">🛡️ پیش‌فرض وایرگارد (51820 UDP)</button>
-            <button class="btn btn-sm" type="button" id="kPresetOvpnBtn">🔐 پیش‌فرض OpenVPN رنج پورت (1194-2090)</button>
-            <button class="btn btn-sm" type="button" id="kRefreshBtn">🔄 بروزرسانی پینگ کرنل</button>
-          </div>
-        </div>
-        <p class="card-sub">
-          تانل لایه ۳ مستقیم کرنل با <strong>۰٪ مصرف CPU و پینگ خامِ سرور</strong> (عالی برای وایرگارد و V2Ray روی سرورهایی که GRE یا IPIP را عبور می‌دهند). کد اتصال (`TP2-...`) سرور خارج را بالا یا اینجا وارد کنید تا هر دو سرور ایران و خارج خودکار با ۱ کلیک تنظیم شوند!
-        </p>
-
-        <div class="form-grid">
-          <div>
-            <label>روش کرنل (Method)</label>
-            <select id="kMethod">
-              <option value="gre" selected>🚀 GRE Direct (IP Proto 47 + 32-bit Key — بهترین برای وایرگارد)</option>
-              <option value="ipip">🚀 IPIP Direct (IP Proto 4 — کمترین سربار)</option>
-              <option value="fou-gre">⚡ FOU-GRE (GRE داخل UDP — عبور از بلاک Proto 47)</option>
-              <option value="gue-ipip">⚡ GUE-IPIP (IPIP داخل UDP — عبور از بلاک Proto 4)</option>
-            </select>
-          </div>
-          <div>
-            <label>نام دلخواه تانل (انگلیسی)</label>
-            <input id="kId" class="mono" placeholder="wg-gre" />
-          </div>
-          <div>
-            <label>پروتکل فوروارد</label>
-            <select id="kProto">
-              <option value="udp" selected>فقط UDP (وایرگارد 51820)</option>
-              <option value="both">TCP + UDP</option>
-              <option value="tcp">فقط TCP</option>
-            </select>
-          </div>
-          <div>
-            <label>پورت‌ها یا رنج پورت فوروارد (مثلاً 51820 یا 1194-2090)</label>
-            <input id="kPorts" class="mono" value="51820" placeholder="51820 | 1194-2090 | 1194-2090,2100-5000" />
-          </div>
-        </div>
-
-        <div class="btn-row">
-          <button class="btn btn-primary" id="kProbeBtn" type="button">⚡ تست سریع GRE / IPIP / FOU / GUE (~۴ ثانیه)</button>
-          <button class="btn btn-success" id="kApplyBtn" type="button">🚀 راه‌اندازی ۱-کلیکی روی هر دو سرور</button>
-        </div>
-
-        <div id="kProbeBox" class="hidden" style="margin-top:14px;">
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>روش کرنل</th>
-                  <th>وضعیت</th>
-                  <th>پینگ واقعی (RTT)</th>
-                  <th>عملیات</th>
-                </tr>
-              </thead>
-              <tbody id="kProbeBody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="table-wrap" style="margin-top:16px;">
-          <table>
-            <thead>
-              <tr>
                 <th>نام / اینترفیس</th>
                 <th>روش</th>
-                <th>سرور خارج</th>
-                <th>آی‌پی تانل (ایران ↔ خارج)</th>
-                <th>پورت‌ها</th>
-                <th>پینگ (RTT)</th>
-                <th>وضعیت</th>
-                <th>عملیات</th>
+                <th>سرور ایران متصل</th>
+                <th>آی‌پی تانل</th>
+                <th>MTU</th>
               </tr>
             </thead>
-            <tbody id="kernelBody"><tr><td colspan="8" class="empty-msg">هنوز تانل مستقیم کرنلی ساخته نشده است.</td></tr></tbody>
+            <tbody id="nodeKernelsBody"></tbody>
           </table>
         </div>
       </section>
-    </div>
 
-    <!-- ================= FOREIGN NODE VIEW ================= -->
-    <div id="nodeView" class="hidden">
-      <div class="grid-4">
-        <div class="kpi">
-          <div class="kpi-label">Node ID</div>
-          <div class="kpi-value mono" id="nodeIdVal">-</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label" data-i18n="nodeListen">پورت و پروتکل تانل</div>
-          <div class="kpi-value mono" id="nodeListenVal" style="font-size:17px;">-</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label" data-i18n="nodePool">کانال‌های متصل از ایران</div>
-          <div class="kpi-value" id="nodePoolVal">0</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label" data-i18n="kpiTraffic">ترافیک (ارسال / دریافت)</div>
-          <div class="kpi-value" id="nodeTrafficVal" style="font-size:17px;">0 B / 0 B</div>
-        </div>
-      </div>
-
-      <section class="card">
+      <!-- Multi-Iran Extra Ports -->
+      <section class="card accent-violet">
         <div class="card-head">
-          <h2 class="card-title">🔑 <span data-i18n="nodePairTitle">کد اتصال به سرور ایران (Pairing Code)</span></h2>
-          <span class="badge ok"><span class="dot"></span> <span data-i18n="readyToPair">آماده اتصال و تست هوشمند</span></span>
-        </div>
-        <p class="card-sub" data-i18n="nodePairSub">
-          این کد را کپی کنید و داخل پنل وب سرور ایران در بخش «افزودن سرور خارج» پیست کنید. سرور ایران به‌صورت خودکار بهترین پروتکل را تست و اعمال می‌کند.
-        </p>
-        <div id="nodePairCode" class="code-box">...</div>
-        <div class="btn-row">
-          <button class="btn btn-primary" id="copyCodeBtn" type="button">📋 <span data-i18n="copyCode">کپی کد اتصال</span></button>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-head">
-          <h2 class="card-title">⚙️ <span data-i18n="manualSwitch">تغییر دستی پروتکل (اختیاری)</span></h2>
-        </div>
-        <div class="form-grid">
-          <div>
-            <label data-i18n="colProto">پروتکل</label>
-            <select id="nodeTrSelect">
-              <optgroup label="🥷 ضد-DPI فوق‌پیشرفته (Stealth / Fragment / FakeTLS — جدید)">
-                <option value="tcp-stealth">tcp-stealth (Stealth TCP — طول رمزنگاری‌شده + فرگمنت + پدینگ تصادفی)</option>
-                <option value="tls-frag">tls-frag (Chrome uTLS 1.3 با فرگمنت ClientHello — دور زدن فیلتر SNI)</option>
-                <option value="faketls">faketls (شبیه‌ساز رکورد TLS 1.3 یک‌مرحله‌ای — بدون سرتیفیکیت واقعی)</option>
-              </optgroup>
-              <optgroup label="🛡️ اختصاصی وایرگارد و ضد فیلتر TLS">
-                <option value="udp-obfs">udp-obfs (Stateless Obfuscated UDP — بهترین برای وایرگارد 51820 UDP)</option>
-                <option value="kcp-fast">kcp-fast (Turbo UDP KCP 5ms — عالی برای وایرگارد + TCP)</option>
-                <option value="ws-direct">ws-direct (1-to-1 HTTP WS + AES-256 — بدون TLS، عالی برای سرورهای ضد-TLS)</option>
-              </optgroup>
-              <optgroup label="⚡ فوق‌سریع بدون صف (Zero-HoL 1-to-1 — بالاترین سرعت و کمترین پینگ)">
-                <option value="utls-wss-direct">utls-wss-direct (1-to-1 Chrome uTLS + WS — بهترین ضد DPI + بدون افت سرعت)</option>
-                <option value="utls-direct">utls-direct (1-to-1 Chrome uTLS 1.3 — بدون سربار WS، فوق‌العاده سریع)</option>
-                <option value="raw-direct">raw-direct (Zero-Copy Linux Splice — بیشترین سرعت و پینگ خام)</option>
-                <option value="tcp-direct">tcp-direct (1-to-1 AES-256-GCM TCP — بدون صف و بدون TLS)</option>
-              </optgroup>
-              <optgroup label="🔀 مالتی‌پلکس و UDP (Mux / QUIC / KCP)">
-                <option value="utls-wss">utls-wss (Chrome uTLS + WS + Smux)</option>
-                <option value="utls-tls">utls-tls (Chrome uTLS + TLS 1.3 + Smux)</option>
-                <option value="h2-mux">h2-mux (HTTP/2 gRPC + Chrome uTLS + Smux)</option>
-                <option value="kcp-mux">kcp-mux (UDP KCP + FEC + AES-256 — ضد پکت‌لاس)</option>
-                <option value="quic">quic (UDP QUIC / HTTP3 0-RTT)</option>
-                <option value="wss-mux">wss-mux (TLS 1.3 + WebSocket + Yamux)</option>
-                <option value="tls-mux">tls-mux (TLS 1.3 + Yamux)</option>
-                <option value="tcp-mux">tcp-mux (AES-256-GCM Raw TCP + Yamux)</option>
-              </optgroup>
-            </select>
-          </div>
-          <div>
-            <label>SNI</label>
-            <input id="nodeSniInput" class="mono" value="aparat.com" />
-          </div>
-        </div>
-        <button class="btn btn-success" id="nodeSwitchBtn" type="button">✅ <span data-i18n="applyBtn">ذخیره و اعمال فوری</span></button>
-      </section>
-
-      <!-- Multi-Iran Independent Tunnel Ports -->
-      <section class="card">
-        <div class="card-head">
-          <h2 class="card-title">🔌 <span>پورت‌های تانل جداگانه (برای سرور ایران دوم / وایرگارد — بدون قطع شدن سرور اول!)</span></h2>
+          <h2 class="card-title">🔌 <span>پورت‌های تانل جداگانه (برای چند سرور ایران همزمان)</span></h2>
         </div>
         <p class="card-sub">
-          اگر می‌خواهید یک سرور ایران دوم (مثلاً برای وایرگارد) را هم به همین سرور خارج وصل کنید، اینجا یک پورت جداگانه (مثلاً 2083) بسازید تا تست هوشمند و تغییر پروتکل آن هیچ تداخلی با سرور ایران اول نداشته باشد.
+          اگر می‌خواهید <strong>سرور ایران دوم</strong> با پروتکل کاملاً جداگانه (بدون هیچ تداخلی با سرور ایران اول) به این سرور وصل شود، یک پورت جدید مثل <span class="mono">2083</span> بسازید و کد اتصال مخصوص خودش را کپی کنید.
         </p>
         <div class="form-grid">
           <div>
-            <label>نام دلخواه (Node ID)</label>
-            <input id="exIdInput" class="mono" placeholder="wg-53" />
+            <label>نام دلخواه (انگلیسی)</label>
+            <input id="exIdInput" class="mono" placeholder="wg-2083" />
           </div>
           <div>
-            <label>پورت تانل جدید (مثلاً 2083 یا 2096)</label>
+            <label>پورت جدید</label>
             <input id="exPortInput" class="mono" type="number" min="1" max="65535" value="2083" />
           </div>
           <div>
             <label>پروتکل اولیه</label>
             <select id="exTrSelect">
-              <option value="tcp-stealth" selected>tcp-stealth (🥷 مخفی ضد-DPI شدید — پیشنهادی)</option>
-              <option value="tls-frag">tls-frag (✂️ Chrome uTLS فرگمنت‌شده)</option>
-              <option value="faketls">faketls (🎭 شبیه‌ساز TLS 1.3)</option>
-              <option value="udp-obfs">udp-obfs (🛡️ اختصاصی وایرگارد UDP)</option>
-              <option value="kcp-fast">kcp-fast (⚡ توربو UDP KCP)</option>
-              <option value="ws-direct">ws-direct (ضد فیلتر TLS — HTTP WS)</option>
-              <option value="tcp-direct">tcp-direct (AES-256 TCP)</option>
-              <option value="utls-direct">utls-direct (Chrome uTLS 1.3)</option>
-              <option value="utls-wss-direct">utls-wss-direct (Chrome uTLS + WS)</option>
-              <option value="raw-direct">raw-direct (Zero-Copy Splice)</option>
+              <option value="tcp-stealth">🥷 tcp-stealth (ضد فیلتر شدید)</option>
+              <option value="tls-frag">✂️ tls-frag (ضد فیلتر SNI)</option>
+              <option value="faketls">🎭 faketls (TLS 1.3 جعلی)</option>
+              <option value="ws-direct">⚡ ws-direct (بدون TLS)</option>
+              <option value="udp-obfs">🛡️ udp-obfs (وایرگارد UDP)</option>
+              <option value="kcp-fast">⚡ kcp-fast (وایرگارد سریع)</option>
+              <option value="utls-direct">⚡ utls-direct (V2Ray)</option>
+              <option value="tcp-direct">⚡ tcp-direct</option>
             </select>
           </div>
         </div>
-        <button class="btn btn-primary" id="addExtraBtn" type="button">➕ ساخت پورت تانل جداگانه و کد اتصال</button>
-        <div class="table-wrap" style="margin-top:16px;">
+        <button class="btn btn-primary" id="addExtraBtn" type="button">➕ افزودن پورت جداگانه</button>
+        <div class="table-wrap" style="margin-top: 14px;">
           <table>
             <thead>
               <tr>
-                <th>Node ID</th>
+                <th>شناسه</th>
                 <th>پورت</th>
                 <th>پروتکل</th>
-                <th>کد اتصال مستقل (TP2)</th>
                 <th>عملیات</th>
               </tr>
             </thead>
@@ -770,892 +544,76 @@
           </table>
         </div>
       </section>
+
+      <!-- Manual Primary Protocol Switch -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">⚙️ <span data-i18n="manualSwitchTitle">تغییر دستی پروتکل پورت اصلی (اختیاری)</span></h2>
+        </div>
+        <div class="form-grid">
+          <div>
+            <label data-i18n="colProto">پروتکل</label>
+            <select id="nodeTrSelect">
+              <option value="tcp-stealth">🥷 tcp-stealth (Stealth TCP — ضد فیلتر شدید)</option>
+              <option value="tls-frag">✂️ tls-frag (Fragmented Chrome uTLS 1.3)</option>
+              <option value="faketls">🎭 faketls (FakeTLS 1.3 Mimicry)</option>
+              <option value="utls-wss-direct">⚡ utls-wss-direct (1-to-1 Chrome uTLS + WS)</option>
+              <option value="utls-direct">⚡ utls-direct (1-to-1 Chrome uTLS 1.3)</option>
+              <option value="ws-direct">⚡ ws-direct (1-to-1 HTTP WS + AES-256)</option>
+              <option value="raw-direct">🚀 raw-direct (1-to-1 Zero-Copy Splice)</option>
+              <option value="tcp-direct">⚡ tcp-direct (1-to-1 AES-256-GCM)</option>
+              <option value="udp-obfs">🛡️ udp-obfs (WireGuard Stateless UDP)</option>
+              <option value="kcp-fast">⚡ kcp-fast (WireGuard Turbo KCP)</option>
+              <option value="utls-wss">utls-wss (Mux: Chrome uTLS + WS + Smux)</option>
+              <option value="utls-tls">utls-tls (Mux: Chrome uTLS + Smux)</option>
+              <option value="h2-mux">h2-mux (Mux: HTTP/2 gRPC)</option>
+              <option value="kcp-mux">kcp-mux (UDP KCP + FEC 10+3)</option>
+              <option value="quic">quic (UDP QUIC / HTTP3)</option>
+              <option value="wss-mux">wss-mux (TLS 1.3 + WS + Yamux)</option>
+              <option value="tls-mux">tls-mux (TLS 1.3 + Yamux)</option>
+              <option value="tcp-mux">tcp-mux (AES-256-GCM TCP)</option>
+            </select>
+          </div>
+          <div>
+            <label>SNI</label>
+            <input id="nodeSniInput" class="mono" value="aparat.com" />
+          </div>
+        </div>
+        <button class="btn btn-success" id="nodeSwitchBtn" type="button">✅ <span data-i18n="applyNow">ذخیره و اعمال فوری</span></button>
+      </section>
+    </main>
+  </div>
+
+  <!-- Edit Kernel Ports Modal -->
+  <div id="editKernelModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="card-head" style="margin-bottom: 12px;">
+        <h3 class="card-title">✏️ ویرایش پورت‌های تانل کرنل</h3>
+        <button class="btn btn-sm" type="button" id="closeModalBtn">✕</button>
+      </div>
+      <div class="small muted" id="editKernelInfo" style="margin-bottom: 14px;"></div>
+      <input type="hidden" id="editKernelId" />
+      <input type="hidden" id="editKernelSlot" />
+      <div style="margin-bottom: 12px;">
+        <label>پروتکل فوروارد</label>
+        <select id="editKernelProto">
+          <option value="udp">فقط UDP (وایرگارد)</option>
+          <option value="both">TCP + UDP (OpenVPN / V2Ray)</option>
+          <option value="tcp">فقط TCP</option>
+        </select>
+      </div>
+      <div style="margin-bottom: 16px;">
+        <label>پورت‌ها یا رنج پورت (با کاما جدا کنید)</label>
+        <input id="editKernelPorts" class="mono" placeholder="51820 | 1194-2090 | 1194-2090,2100-5000" />
+      </div>
+      <div class="btn-row" style="justify-content: flex-end;">
+        <button class="btn" type="button" id="cancelModalBtn">انصراف</button>
+        <button class="btn btn-success" type="button" id="saveKernelPortsBtn">💾 ذخیره و اعمال فوری</button>
+      </div>
     </div>
   </div>
 
   <div id="toast" class="toast"></div>
-
-<script>
-const I18N = {
-  fa: {
-    dir: 'rtl',
-    langBtn: 'EN',
-    username: 'نام کاربری',
-    password: 'رمز عبور',
-    loginBtn: 'ورود به پنل',
-    refresh: 'بروزرسانی',
-    logout: 'خروج',
-    roleHub: 'سرور ایران (Hub) — مدیریت تانل‌ها و پورت فوروارد',
-    roleNode: 'سرور خارج (Foreign Node) — آماده اتصال به سرور ایران',
-    kpiOnline: 'سرورهای خارج آنلاین',
-    kpiStreams: 'استریم‌های فعال',
-    kpiTraffic: 'ترافیک کل (ارسال / دریافت)',
-    kpiUptime: 'مدت فعالیت',
-    pairTitle: 'اتصال سرور خارج جدید + تست هوشمند بهترین تانل',
-    pairSub: 'کد اتصال (TP2-...) را از پنل سرور خارج کپی و اینجا پیست کنید؛ سپس روی «تست هوشمند» بزنید تا بهترین پروتکل را خودکار پیدا و با ۱ کلیک وصل کند.',
-    pairingCodeLabel: 'کد اتصال سرور خارج (Pairing Code)',
-    customId: 'نام دلخواه سرور خارج (اختیاری)',
-    poolSize: 'تعداد کانال موازی (Pool)',
-    runBench: 'تست هوشمند همه پروتکل‌ها (Auto-Test)',
-    quickConnect: 'اتصال مستقیم با تنظیمات فعلی',
-    colProto: 'پروتکل',
-    colStatus: 'وضعیت',
-    colPing: 'پینگ (RTT)',
-    colSpeed: 'سرعت واقعی',
-    colAction: 'عملیات',
-    colAddr: 'آدرس خارج',
-    colTargets: 'سرور(های) خارج',
-    colPorts: 'پورت‌ها',
-    foreignListTitle: 'سرورهای خارج متصل به این سرور ایران',
-    routesTitle: 'مدیریت پورت فورواردینگ (بدون قطعی)',
-    presetWg: 'پیش‌فرض وایرگارد (51820 UDP)',
-    routeName: 'نام قانون (انگلیسی)',
-    routeProto: 'پروتکل',
-    routePorts: 'پورت‌ها (تکی، چندتایی با کاما، تغییر پورت یا رنج)',
-    routeStrategy: 'استراتژی چندسروره',
-    selectNodes: 'انتخاب سرور(های) خارج مقصد:',
-    saveRoute: 'ذخیره و فعال‌سازی فوری',
-    nodeListen: 'پورت و پروتکل تانل',
-    nodePool: 'کانال‌های متصل از ایران',
-    nodePairTitle: 'کد اتصال به سرور ایران (Pairing Code)',
-    readyToPair: 'آماده اتصال و تست هوشمند',
-    nodePairSub: 'این کد را کپی کنید و داخل پنل وب سرور ایران در بخش «افزودن سرور خارج» پیست کنید. سرور ایران به‌صورت خودکار بهترین پروتکل را تست و اعمال می‌کند.',
-    copyCode: 'کپی کد اتصال',
-    manualSwitch: 'تغییر دستی پروتکل (اختیاری)',
-    applyBtn: 'ذخیره و اعمال فوری',
-    copied: 'کد اتصال کپی شد!',
-    testing: 'در حال تست واقعی هر ۱۸ پروتکل (شامل tcp-stealth، tls-frag، faketls و وایرگارد)... ۲۰ تا ۴۰ ثانیه',
-    recommended: '⭐ پیشنهادی',
-    connectWith: 'اتصال با این پروتکل',
-    retest: '⚡ تست مجدد',
-    remove: 'حذف',
-    noForeign: 'هنوز هیچ سرور خارجی اضافه نشده است. کد اتصال سرور خارج را بالا وارد کنید.',
-    noRoutes: 'هنوز هیچ پورت فورواردی تعریف نشده است.',
-    connectedOk: 'اتصال با موفقیت انجام شد!',
-    routeSaved: 'پورت فوروارد بدون قطعی فعال شد!'
-  },
-  en: {
-    dir: 'ltr',
-    langBtn: 'فا',
-    username: 'Username',
-    password: 'Password',
-    loginBtn: 'Sign In',
-    refresh: 'Refresh',
-    logout: 'Logout',
-    roleHub: 'Iran Hub — Multi-Node Tunnel & Port Forwarding Manager',
-    roleNode: 'Foreign Node — Ready to Pair with Iran Hub',
-    kpiOnline: 'Online Foreign Nodes',
-    kpiStreams: 'Active Streams',
-    kpiTraffic: 'Total Traffic (TX / RX)',
-    kpiUptime: 'Uptime',
-    pairTitle: 'Pair New Foreign Server + Smart Auto-Benchmark',
-    pairSub: 'Paste the Pairing Code (TP2-...) from your Foreign Server panel, then run Auto-Test to benchmark all protocols and connect with 1 click.',
-    pairingCodeLabel: 'Foreign Server Pairing Code',
-    customId: 'Custom Node ID (optional)',
-    poolSize: 'Connection Pool Size',
-    runBench: 'Auto-Test All Protocols',
-    quickConnect: 'Quick Connect',
-    colProto: 'Protocol',
-    colStatus: 'Status',
-    colPing: 'Ping (RTT)',
-    colSpeed: 'Speed',
-    colAction: 'Action',
-    colAddr: 'Foreign Addr',
-    colTargets: 'Target Node(s)',
-    colPorts: 'Ports',
-    foreignListTitle: 'Connected Foreign Servers',
-    routesTitle: 'Port Forwarding Rules (Zero-Downtime)',
-    presetWg: 'WireGuard Preset (51820 UDP)',
-    routeName: 'Route Name',
-    routeProto: 'Protocol',
-    routePorts: 'Ports (single, comma list, remap a->b, or range)',
-    routeStrategy: 'Multi-Node Strategy',
-    selectNodes: 'Select Target Foreign Server(s):',
-    saveRoute: 'Save & Apply Live',
-    nodeListen: 'Tunnel Listen & Transport',
-    nodePool: 'Connected Iran Channels',
-    nodePairTitle: 'Pairing Code for Iran Hub',
-    readyToPair: 'Ready to Pair & Benchmark',
-    nodePairSub: 'Copy this code and paste it in your Iran Hub web panel to auto-benchmark and connect.',
-    copyCode: 'Copy Pairing Code',
-    manualSwitch: 'Manual Protocol Switch (Optional)',
-    applyBtn: 'Save & Apply',
-    copied: 'Pairing code copied!',
-    testing: 'Benchmarking all 18 protocols (including tcp-stealth, tls-frag, faketls & WireGuard)... 20-40s',
-    recommended: '⭐ Best',
-    connectWith: 'Connect',
-    retest: '⚡ Re-Test',
-    remove: 'Remove',
-    noForeign: 'No foreign servers connected yet. Paste a Pairing Code above.',
-    noRoutes: 'No port forwarding rules configured yet.',
-    connectedOk: 'Connected successfully!',
-    routeSaved: 'Port forwarding rule activated live!'
-  }
-};
-
-let lang = localStorage.getItem('tp_lang') || 'fa';
-let appMode = '';
-let pollTimer = null;
-let lastBenchTarget = {};
-let availableNodes = [];
-
-const $ = (id) => document.getElementById(id);
-
-function applyLang() {
-  const dict = I18N[lang];
-  document.documentElement.lang = lang;
-  document.documentElement.dir = dict.dir;
-  $('langBtn').textContent = dict.langBtn;
-  document.querySelectorAll('[data-i18n]').forEach((el) => {
-    const key = el.getAttribute('data-i18n');
-    if (dict[key]) el.textContent = dict[key];
-  });
-  if (appMode === 'hub') $('roleLabel').textContent = dict.roleHub;
-  if (appMode === 'node') $('roleLabel').textContent = dict.roleNode;
-}
-
-function showToast(msg, isErr = false) {
-  const t = $('toast');
-  t.textContent = msg;
-  t.style.borderColor = isErr ? 'var(--red)' : 'var(--primary)';
-  t.style.display = 'block';
-  clearTimeout(t._tid);
-  t._tid = setTimeout(() => { t.style.display = 'none'; }, 3600);
-}
-
-function fmtBytes(b) {
-  if (!b || b < 1024) return (b || 0) + ' B';
-  const units = ['KiB', 'MiB', 'GiB', 'TiB'];
-  let v = b / 1024, i = 0;
-  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-  return v.toFixed(2) + ' ' + units[i];
-}
-
-function fmtDur(sec) {
-  sec = Math.max(0, Math.floor(sec || 0));
-  if (sec < 60) return sec + 's';
-  if (sec < 3600) return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
-  if (h < 24) return h + 'h ' + m + 'm';
-  return Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
-}
-
-async function api(url, opts = {}) {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
-    ...opts
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401) {
-    showLogin();
-    throw new Error(data.error || 'Unauthorized');
-  }
-  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-  return data;
-}
-
-function showLogin() {
-  clearInterval(pollTimer);
-  $('appView').classList.add('hidden');
-  $('loginView').classList.remove('hidden');
-}
-
-async function boot() {
-  applyLang();
-  try {
-    const me = await fetch('/api/me').then((r) => r.json());
-    appMode = me.mode || '';
-    if (!me.authenticated) {
-      showLogin();
-      return;
-    }
-    $('loginView').classList.add('hidden');
-    $('appView').classList.remove('hidden');
-    applyLang();
-    if (appMode === 'hub') {
-      $('roleBadge').textContent = 'IRAN HUB';
-      $('hubView').classList.remove('hidden');
-      $('nodeView').classList.add('hidden');
-      await refreshHub();
-      refreshKernels();
-      pollTimer = setInterval(refreshHub, 3500);
-    } else {
-      $('roleBadge').textContent = 'FOREIGN NODE';
-      $('nodeView').classList.remove('hidden');
-      $('hubView').classList.add('hidden');
-      await refreshNode();
-      pollTimer = setInterval(refreshNode, 3500);
-    }
-  } catch (e) {
-    showLogin();
-  }
-}
-
-async function refreshHub() {
-  try {
-    const data = await api('/api/hub/overview');
-    const st = data.status;
-    const peers = data.peers || [];
-    const routes = data.routes || [];
-    const liveMap = {};
-    (st.nodes || []).forEach((n) => { liveMap[n.node_id] = n; });
-
-    $('appVersion').textContent = 'v' + (st.version || '');
-    const allIds = Array.from(new Set([
-      ...peers.map((p) => p.node_id),
-      ...(st.nodes || []).map((n) => n.node_id)
-    ])).sort();
-
-    let onlineCount = 0;
-    allIds.forEach((id) => { if (liveMap[id] && liveMap[id].sessions > 0) onlineCount++; });
-
-    $('hubOnlineCount').textContent = `${onlineCount} / ${allIds.length}`;
-    $('hubStreams').textContent = st.active_conns || 0;
-    $('hubTraffic').textContent = `${fmtBytes(st.total_tx)} / ${fmtBytes(st.total_rx)}`;
-    $('hubUptime').textContent = fmtDur(st.uptime_sec);
-
-    // Render nodes table
-    const peerMap = {};
-    peers.forEach((p) => { peerMap[p.node_id] = p; });
-
-    const tbody = $('nodesBody');
-    if (allIds.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="9" class="empty-msg">${I18N[lang].noForeign}</td></tr>`;
-    } else {
-      tbody.innerHTML = allIds.map((id) => {
-        const live = liveMap[id] || {};
-        const peer = peerMap[id] || {};
-        const online = (live.sessions || 0) > 0;
-        const rtt = live.rtt_ms > 0 ? live.rtt_ms.toFixed(1) + ' ms' : '-';
-        const addr = peer.addr || live.remote_ip || '-';
-        const tr = peer.transport || st.transport || '-';
-        const isAuto = Boolean(peer.auto_pool || live.auto_pool);
-        const targetPool = live.target_pool || peer.pool_size || 0;
-        const poolText = targetPool ? `${live.sessions || 0} / ${targetPool}` : `${live.sessions || 0}`;
-        const poolCell = isAuto
-          ? `<span class="mono">${esc(poolText)}</span> <span class="badge ok" style="font-size:10px;padding:2px 6px;">🤖 AUTO</span>`
-          : `<span class="mono">${esc(poolText)}</span>`;
-        const poolBtnLabel = isAuto ? `🤖 Auto (${targetPool || live.sessions || 0})` : `⚡ Pool (${peer.pool_size || 12})`;
-        return `<tr>
-          <td class="mono"><strong>${esc(id)}</strong></td>
-          <td class="mono">${esc(addr)}</td>
-          <td><span class="badge info mono">${esc(tr)}</span></td>
-          <td>${poolCell}</td>
-          <td class="mono">${esc(rtt)}</td>
-          <td class="mono">${live.active_streams || 0}</td>
-          <td class="mono">${fmtBytes(live.bytes_tx)} / ${fmtBytes(live.bytes_rx)}</td>
-          <td><span class="badge ${online ? 'ok' : 'err'}"><span class="dot"></span>${online ? 'ONLINE' : 'OFFLINE'}</span></td>
-          <td>
-            <div class="btn-row">
-              ${peer.addr ? `<button class="btn btn-sm ${isAuto ? 'btn-success' : ''}" onclick="changePool('${esc(id)}', ${peer.pool_size || 12}, ${isAuto})">${poolBtnLabel}</button>` : ''}
-              ${peer.addr ? `<button class="btn btn-sm" onclick="rebenchmarkPeer('${esc(id)}')">${I18N[lang].retest}</button>` : ''}
-              ${peer.addr ? `<button class="btn btn-sm btn-danger" onclick="removePeer('${esc(id)}')">${I18N[lang].remove}</button>` : ''}
-            </div>
-          </td>
-        </tr>`;
-      }).join('');
-    }
-
-    // Update node selection chips for port forwarding (preserve current selections)
-    const prevKey = availableNodes.join(',');
-    const newKey = allIds.join(',');
-    if (prevKey !== newKey || $('routeNodeChips').children.length === 0) {
-      availableNodes = allIds;
-      renderNodeChips();
-    }
-
-    // Render routes table
-    const rbody = $('routesBody');
-    if (routes.length === 0) {
-      rbody.innerHTML = `<tr><td colspan="5" class="empty-msg">${I18N[lang].noRoutes}</td></tr>`;
-    } else {
-      rbody.innerHTML = routes.map((r) => {
-        const nodes = [];
-        if (r.node) nodes.push(r.node);
-        if (r.nodes) r.nodes.forEach((x) => { if (!nodes.includes(x)) nodes.push(x); });
-        return `<tr>
-          <td class="mono"><strong>${esc(r.name)}</strong></td>
-          <td class="mono">${esc(nodes.join(', '))} ${nodes.length > 1 ? `<span class="badge warn">${esc(r.strategy || 'failover')}</span>` : ''}</td>
-          <td><span class="badge info mono">${esc((r.protocol || 'tcp').toUpperCase())}</span></td>
-          <td class="mono">${esc((r.ports || []).join(', '))}</td>
-          <td><button class="btn btn-sm btn-danger" onclick="removeRoute('${esc(r.name)}')">${I18N[lang].remove}</button></td>
-        </tr>`;
-      }).join('');
-    }
-  } catch (e) {
-    // ignore transient poll errors
-  }
-}
-
-function renderNodeChips() {
-  const wrap = $('routeNodeChips');
-  if (availableNodes.length === 0) {
-    wrap.innerHTML = `<span style="color:var(--muted);font-size:12px;">${I18N[lang].noForeign}</span>`;
-    return;
-  }
-  const checkedSet = new Set(Array.from(wrap.querySelectorAll('input:checked')).map((i) => i.value));
-  wrap.innerHTML = availableNodes.map((id, idx) => {
-    const isChecked = checkedSet.size > 0 ? checkedSet.has(id) : idx === 0;
-    return `<label class="chip ${isChecked ? 'selected' : ''}">
-      <input type="checkbox" value="${esc(id)}" ${isChecked ? 'checked' : ''} onchange="onChipChange()" />
-      <span class="mono">${esc(id)}</span>
-    </label>`;
-  }).join('');
-  onChipChange();
-}
-
-window.onChipChange = function() {
-  const chips = $('routeNodeChips').querySelectorAll('.chip');
-  let count = 0;
-  chips.forEach((c) => {
-    const cb = c.querySelector('input');
-    c.classList.toggle('selected', cb.checked);
-    if (cb.checked) count++;
-  });
-  $('strategyWrap').classList.toggle('hidden', count <= 1);
-};
-
-async function refreshNode() {
-  try {
-    const snap = await api('/api/node/overview');
-    $('appVersion').textContent = 'v' + (snap.version || '');
-    $('nodeIdVal').textContent = snap.node_id || '-';
-    $('nodeListenVal').textContent = `${snap.listen || snap.hub_addr || '-'} (${snap.transport})`;
-    $('nodePoolVal').textContent = snap.active_pool || 0;
-    $('nodeTrafficVal').textContent = `${fmtBytes(snap.bytes_tx)} / ${fmtBytes(snap.bytes_rx)}`;
-    $('nodePairCode').textContent = snap.pairing_code || 'Direct mode required';
-    if (document.activeElement !== $('nodeTrSelect')) $('nodeTrSelect').value = snap.transport || 'wss-mux';
-    if (document.activeElement !== $('nodeSniInput') && snap.sni) $('nodeSniInput').value = snap.sni;
-
-    const extras = snap.extra_listeners || [];
-    const tbody = $('extraListenersBody');
-    if (tbody) {
-      if (extras.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5" class="empty-msg">هنوز پورت تانل جداگانه‌ای ساخته نشده است.</td></tr>`;
-      } else {
-        tbody.innerHTML = extras.map((ex) => `<tr>
-          <td class="mono"><strong>${esc(ex.id)}</strong></td>
-          <td class="mono">${ex.port}</td>
-          <td><span class="badge info mono">${esc(ex.transport)}</span></td>
-          <td><button class="btn btn-sm btn-primary" onclick="copyText('${esc(ex.pairing_code)}')">📋 کپی کد اتصال (${ex.port})</button></td>
-          <td><button class="btn btn-sm btn-danger" onclick="removeExtraListener(${ex.port})">حذف</button></td>
-        </tr>`).join('');
-      }
-    }
-  } catch (e) {}
-}
-
-window.copyText = async function(txt) {
-  try {
-    await navigator.clipboard.writeText(txt);
-    showToast(I18N[lang].copied);
-  } catch (_) {
-    const ta = document.createElement('textarea');
-    ta.value = txt;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    ta.remove();
-    showToast(I18N[lang].copied);
-  }
-};
-
-window.removeExtraListener = async function(port) {
-  if (!confirm(`حذف پورت تانل جداگانه ${port}؟`)) return;
-  try {
-    await api('/api/node/listener/remove', { method: 'POST', body: JSON.stringify({ port }) });
-    showToast(`پورت ${port} حذف شد`);
-    await refreshNode();
-  } catch (e) { showToast(e.message, true); }
-};
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-}
-
-// Decode Pairing Code live on paste/input
-$('pairCodeInput').addEventListener('input', async () => {
-  const code = $('pairCodeInput').value.trim();
-  const prev = $('pairPreview');
-  if (!code.startsWith('TP2-')) {
-    prev.classList.add('hidden');
-    return;
-  }
-  try {
-    const info = await api('/api/hub/decode-code', {
-      method: 'POST',
-      body: JSON.stringify({ code })
-    });
-    prev.innerHTML = `
-      <span class="badge ok">✓ کد معتبر</span>
-      <span class="mono"><strong>${esc(info.node_id)}</strong></span>
-      <span class="mono">${esc(info.host)}:${info.port}</span>
-      <span class="badge info mono">${esc(info.transport)}</span>
-      ${info.agent_port ? `<span class="badge ok">Auto-Test Ready (:${info.agent_port})</span>` : ''}
-    `;
-    prev.classList.remove('hidden');
-    if (!$('pairNodeId').value) $('pairNodeId').placeholder = info.node_id;
-    if (info.sni) $('pairSni').value = info.sni;
-  } catch (e) {
-    prev.innerHTML = `<span class="badge err">${esc(e.message)}</span>`;
-    prev.classList.remove('hidden');
-  }
-});
-
-// Live Streaming Smart Benchmark runner (results stream in real time + Stop button!)
-let benchAbort = null;
-let liveBenchRows = [];
-
-function renderBenchRows(rows) {
-  const sorted = rows.slice().sort((a, b) => {
-    if (Boolean(a.recommended) !== Boolean(b.recommended)) return a.recommended ? -1 : 1;
-    if (Boolean(a.ok) !== Boolean(b.ok)) return a.ok ? -1 : 1;
-    return (b.speed_mbps || 0) - (a.speed_mbps || 0);
-  });
-  $('benchBody').innerHTML = sorted.map((r) => {
-    const badge = r.ok
-      ? `<span class="badge ok"><span class="dot"></span>OK</span>`
-      : `<span class="badge err" title="${esc(r.error)}"><span class="dot"></span>FAIL</span>`;
-    const rec = r.recommended ? ` <span class="badge warn">${I18N[lang].recommended}</span>` : '';
-    const tag = r.tag ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">${esc(r.tag)}</div>` : '';
-    const action = r.ok
-      ? `<button class="btn btn-sm ${r.recommended ? 'btn-success' : 'btn-primary'}" onclick="applyBenchChoice('${esc(r.transport)}')">${I18N[lang].connectWith}</button>`
-      : `<span style="color:var(--muted);font-size:11px;">${esc((r.error || '').slice(0, 60))}</span>`;
-    return `<tr>
-      <td><div class="mono"><strong>${esc(r.transport)}</strong>${rec}</div>${tag}</td>
-      <td>${badge}</td>
-      <td class="mono">${r.ok ? r.rtt_ms.toFixed(1) + ' ms' : '-'}</td>
-      <td class="mono">${r.ok ? r.speed_mbps.toFixed(1) + ' Mbps' : '-'}</td>
-      <td>${action}</td>
-    </tr>`;
-  }).join('');
-}
-
-function setBenchRunning(running) {
-  ['benchQuickBtn', 'benchWgBtn', 'benchBtn'].forEach((id) => {
-    if ($(id)) $(id).disabled = running;
-  });
-  if ($('benchStopBtn')) $('benchStopBtn').classList.toggle('hidden', !running);
-}
-
-async function runBenchmark(payload) {
-  if (benchAbort) { benchAbort.abort(); }
-  benchAbort = new AbortController();
-  liveBenchRows = [];
-  lastBenchTarget = payload;
-  setBenchRunning(true);
-  $('benchBox').classList.remove('hidden');
-  const prog = $('benchProgress');
-  prog.classList.remove('hidden');
-  prog.innerHTML = `<span class="spinner"></span> <span>در حال شروع تست زنده (${esc(payload.profile || 'quick')})...</span>`;
-  $('benchBody').innerHTML = '';
-
-  try {
-    const res = await fetch('/api/hub/benchmark-stream', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: benchAbort.signal
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || ('HTTP ' + res.status));
-    }
-
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split('\n');
-      buf = lines.pop();
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        let ev;
-        try { ev = JSON.parse(trimmed); } catch { continue; }
-        if (ev.type === 'start') {
-          prog.innerHTML = `<span class="spinner"></span> <span>در حال تست زنده 0 / ${ev.total} پروتکل... (به‌محض مشاهده گزینه OK می‌توانید وصل شوید)</span>`;
-        } else if (ev.type === 'result' && ev.result) {
-          liveBenchRows.push(ev.result);
-          renderBenchRows(liveBenchRows);
-          prog.innerHTML = `<span class="spinner"></span> <span>پیشرفت: <strong>${ev.index} / ${ev.total}</strong> پروتکل تست شد...</span>`;
-        } else if (ev.type === 'done' && Array.isArray(ev.results)) {
-          liveBenchRows = ev.results;
-          renderBenchRows(liveBenchRows);
-          const okCount = liveBenchRows.filter((x) => x.ok).length;
-          prog.innerHTML = `<span class="badge ok">✓ تست پایان یافت</span> <span>${okCount} از ${liveBenchRows.length} پروتکل موفق بود.</span>`;
-        }
-      }
-    }
-  } catch (e) {
-    if (e.name === 'AbortError') {
-      prog.innerHTML = `<span class="badge warn">⏹ تست متوقف شد</span> <span>${liveBenchRows.length} نتیجه تا این لحظه نمایش داده شده است.</span>`;
-    } else {
-      prog.classList.add('hidden');
-      $('benchBody').innerHTML = `<tr><td colspan="5" class="empty-msg" style="color:var(--red);">${esc(e.message)}</td></tr>`;
-    }
-  } finally {
-    setBenchRunning(false);
-    benchAbort = null;
-  }
-}
-
-function startProfileBench(profile) {
-  const code = $('pairCodeInput').value.trim();
-  if (!code) { showToast('لطفاً ابتدا کد اتصال (TP2-...) را وارد کنید', true); return; }
-  runBenchmark({ pairing_code: code, sni: $('pairSni').value.trim(), profile });
-}
-
-$('benchQuickBtn').addEventListener('click', () => startProfileBench('quick'));
-$('benchWgBtn').addEventListener('click', () => startProfileBench('wireguard'));
-$('benchBtn').addEventListener('click', () => startProfileBench('all'));
-$('benchStopBtn').addEventListener('click', () => { if (benchAbort) benchAbort.abort(); });
-
-// ---------- Kernel Direct Tunnels (GRE / IPIP / FOU-GRE / GUE-IPIP) ----------
-async function refreshKernels() {
-  try {
-    const res = await api('/api/hub/kernel/list');
-    const list = res.tunnels || [];
-    const tbody = $('kernelBody');
-    if (!tbody) return;
-    if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" class="empty-msg">هنوز تانل مستقیم کرنلی ساخته نشده است.</td></tr>`;
-      return;
-    }
-    tbody.innerHTML = list.map((t) => `<tr>
-      <td class="mono"><strong>${esc(t.id)}</strong> <span style="color:var(--muted);">(${esc(t.interface)})</span></td>
-      <td><span class="badge info mono">${esc((t.method || '').toUpperCase())}</span></td>
-      <td class="mono">${esc(t.remote_ip)}</td>
-      <td class="mono">${esc(t.tunnel_ip)} ↔ ${esc(t.peer_ip)}</td>
-      <td class="mono">${esc((t.ports || []).join(', '))} <span class="badge">${esc((t.protocol || 'both').toUpperCase())}</span></td>
-      <td class="mono">${t.online ? t.rtt_ms.toFixed(1) + ' ms' : '-'}</td>
-      <td><span class="badge ${t.online ? 'ok' : 'err'}" title="${esc(t.error || '')}"><span class="dot"></span>${t.online ? 'ONLINE' : 'OFFLINE'}</span></td>
-      <td><button class="btn btn-sm btn-danger" onclick="removeKernel('${esc(t.id)}', ${t.slot})">حذف</button></td>
-    </tr>`).join('');
-  } catch (_) {}
-}
-
-function getKernelTargetPayload() {
-  const code = $('pairCodeInput').value.trim();
-  if (code) return { pairing_code: code };
-  if (availableNodes.length > 0) return { node_id: availableNodes[0] };
-  return null;
-}
-
-$('kPresetWgBtn').addEventListener('click', () => {
-  $('kMethod').value = 'gre';
-  $('kId').value = 'wg-gre';
-  $('kProto').value = 'udp';
-  $('kPorts').value = '51820';
-  showToast('پیش‌فرض وایرگارد GRE Direct (51820 UDP) آماده شد!');
-});
-
-$('kPresetOvpnBtn').addEventListener('click', () => {
-  $('kMethod').value = 'gre';
-  $('kId').value = 'ovpn-gre';
-  $('kProto').value = 'both';
-  $('kPorts').value = '1194-2090';
-  showToast('پیش‌فرض OpenVPN رنج پورت 1194-2090 (TCP+UDP) آماده شد — نزدیک به ۹۰۰ کاربر خودکار!');
-});
-
-$('kRefreshBtn').addEventListener('click', () => refreshKernels());
-
-$('benchKernelJumpBtn').addEventListener('click', () => {
-  const card = $('kernelCard');
-  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  $('kProbeBtn').click();
-});
-
-$('kProbeBtn').addEventListener('click', async () => {
-  const target = getKernelTargetPayload();
-  if (!target) { showToast('لطفاً ابتدا کد اتصال (TP2-...) سرور خارج را بالا پیست کنید', true); return; }
-  const btn = $('kProbeBtn');
-  btn.disabled = true;
-  $('kProbeBox').classList.remove('hidden');
-  $('kProbeBody').innerHTML = `<tr><td colspan="4" class="empty-msg"><span class="spinner"></span> در حال تست واقعی GRE، IPIP، FOU-GRE و GUE-IPIP (~۴ ثانیه)...</td></tr>`;
-  try {
-    const res = await api('/api/hub/kernel/probe', { method: 'POST', body: JSON.stringify(target) });
-    const rows = res.results || [];
-    $('kProbeBody').innerHTML = rows.map((r) => `<tr>
-      <td><div class="mono"><strong>${esc(r.method)}</strong></div><div style="font-size:11px;color:var(--muted);">${esc(r.tag)}</div></td>
-      <td><span class="badge ${r.ok ? 'ok' : 'err'}"><span class="dot"></span>${r.ok ? 'OK' : 'BLOCKED'}</span></td>
-      <td class="mono">${r.ok ? r.rtt_ms.toFixed(1) + ' ms' : '-'}</td>
-      <td>${r.ok
-        ? `<button class="btn btn-sm btn-success" onclick="applyKernelMethod('${esc(r.method)}')">🚀 راه‌اندازی با ${esc(r.method)}</button>`
-        : `<span style="color:var(--muted);font-size:11px;">${esc((r.error || '').slice(0, 60))}</span>`}</td>
-    </tr>`).join('');
-  } catch (e) {
-    $('kProbeBody').innerHTML = `<tr><td colspan="4" class="empty-msg" style="color:var(--red);">${esc(e.message)}</td></tr>`;
-  } finally {
-    btn.disabled = false;
-  }
-});
-
-window.applyKernelMethod = async function(method) {
-  $('kMethod').value = method;
-  await submitKernelApply();
-};
-
-async function submitKernelApply() {
-  const target = getKernelTargetPayload();
-  if (!target) { showToast('لطفاً ابتدا کد اتصال (TP2-...) سرور خارج را بالا پیست کنید', true); return; }
-  const btn = $('kApplyBtn');
-  btn.disabled = true;
-  try {
-    const portsRaw = $('kPorts').value.trim();
-    const res = await api('/api/hub/kernel/apply', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...target,
-        id: $('kId').value.trim(),
-        method: $('kMethod').value,
-        protocol: $('kProto').value,
-        ports: portsRaw ? portsRaw.split(',').map((s) => s.trim()).filter(Boolean) : []
-      })
-    });
-    const st = res.status || {};
-    if (st.online) {
-      showToast(`🚀 تانل کرنل ${st.method} روی هر دو سرور فعال شد! پینگ واقعی: ${st.rtt_ms} ms`);
-    } else {
-      showToast(`تانل کرنل ${st.method} ساخته شد ولی پینگ نرسید (ممکن است دیتاسنتر این پروتکل را ببندد — روش دیگر را تست کنید)`, true);
-    }
-    await refreshKernels();
-  } catch (e) {
-    showToast(e.message, true);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-$('kApplyBtn').addEventListener('click', () => submitKernelApply());
-
-window.removeKernel = async function(id, slot) {
-  if (!confirm(`حذف تانل کرنل "${id}" از هر دو سرور ایران و خارج؟`)) return;
-  try {
-    await api('/api/hub/kernel/remove', { method: 'POST', body: JSON.stringify({ id, slot }) });
-    showToast('تانل کرنل از هر دو سرور پاک شد');
-    await refreshKernels();
-  } catch (e) { showToast(e.message, true); }
-};
-
-function readPoolSelection() {
-  const v = String($('pairPool').value || 'auto').trim().toLowerCase();
-  if (v === 'auto' || v === '0') return { auto_pool: true, pool_size: 0 };
-  return { auto_pool: false, pool_size: parseInt(v, 10) || 12 };
-}
-
-$('quickConnectBtn').addEventListener('click', async () => {
-  const code = $('pairCodeInput').value.trim();
-  if (!code) { showToast('لطفاً ابتدا کد اتصال (TP2-...) را وارد کنید', true); return; }
-  try {
-    await api('/api/hub/connect', {
-      method: 'POST',
-      body: JSON.stringify({
-        pairing_code: code,
-        node_id: $('pairNodeId').value.trim(),
-        sni: $('pairSni').value.trim(),
-        ...readPoolSelection()
-      })
-    });
-    showToast(I18N[lang].connectedOk);
-    $('pairCodeInput').value = '';
-    $('pairNodeId').value = '';
-    $('pairPreview').classList.add('hidden');
-    await refreshHub();
-  } catch (e) { showToast(e.message, true); }
-});
-
-window.applyBenchChoice = async function(tr) {
-  try {
-    const body = {
-      transport: tr,
-      sni: $('pairSni').value.trim(),
-      ...readPoolSelection()
-    };
-    if (lastBenchTarget.pairing_code) {
-      body.pairing_code = lastBenchTarget.pairing_code;
-      body.node_id = $('pairNodeId').value.trim();
-    } else if (lastBenchTarget.node_id) {
-      body.node_id = lastBenchTarget.node_id;
-    }
-    await api('/api/hub/connect', { method: 'POST', body: JSON.stringify(body) });
-    showToast(`${I18N[lang].connectedOk} (${tr})`);
-    $('pairCodeInput').value = '';
-    $('pairNodeId').value = '';
-    $('pairPreview').classList.add('hidden');
-    $('benchBox').classList.add('hidden');
-    await refreshHub();
-  } catch (e) { showToast(e.message, true); }
-};
-
-window.changePool = async function(nodeId, curPool, isAuto) {
-  const defVal = isAuto ? String(curPool || 12) : 'auto';
-  const val = prompt(
-    `تنظیم Pool برای ${nodeId} (بدون قطعی):\n• کلمه auto یا 0 = تنظیم خودکار هوشمند بر اساس تعداد کاربران و پینگ (پیشنهادی)\n• عدد ۱ تا ۶۴ = تنظیم دستی`,
-    defVal
-  );
-  if (val === null) return;
-  const trimmed = val.trim().toLowerCase();
-  if (trimmed === 'auto' || trimmed === '0' || trimmed === '') {
-    try {
-      await api('/api/hub/connect', { method: 'POST', body: JSON.stringify({ node_id: nodeId, auto_pool: true }) });
-      showToast(`حالت خودکار هوشمند (Auto-Pool) برای ${nodeId} بدون قطعی فعال شد! 🤖`);
-      await refreshHub();
-    } catch (e) { showToast(e.message, true); }
-    return;
-  }
-  const n = parseInt(trimmed, 10);
-  if (!n || n < 1 || n > 64) { showToast('auto یا عددی بین ۱ تا ۶۴ وارد کنید', true); return; }
-  try {
-    await api('/api/hub/connect', { method: 'POST', body: JSON.stringify({ node_id: nodeId, auto_pool: false, pool_size: n }) });
-    showToast(`تعداد کانال‌های ${nodeId} بدون قطعی به ${n} تغییر یافت!`);
-    await refreshHub();
-  } catch (e) { showToast(e.message, true); }
-};
-
-window.rebenchmarkPeer = function(nodeId) {
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-  runBenchmark({ node_id: nodeId, sni: $('pairSni').value.trim(), profile: 'quick' });
-};
-
-window.removePeer = async function(nodeId) {
-  if (!confirm(`Remove foreign server "${nodeId}"?`)) return;
-  try {
-    await api('/api/hub/peer/remove', { method: 'POST', body: JSON.stringify({ node_id: nodeId }) });
-    showToast('حذف شد');
-    await refreshHub();
-  } catch (e) { showToast(e.message, true); }
-};
-
-// Route save & remove
-$('presetWgBtn').addEventListener('click', () => {
-  $('routeName').value = 'wireguard';
-  $('routeProto').value = 'udp';
-  $('routePorts').value = '51820';
-  showToast('پیش‌فرض وایرگارد (51820 UDP) پر شد — سرور خارج مقصد را انتخاب و ذخیره کنید');
-});
-
-$('routeForm').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const nodes = Array.from($('routeNodeChips').querySelectorAll('input:checked')).map((i) => i.value);
-  if (nodes.length === 0) { showToast('حداقل یک سرور خارج انتخاب کنید', true); return; }
-  try {
-    await api('/api/hub/route/save', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: $('routeName').value.trim(),
-        nodes,
-        strategy: $('routeStrategy').value,
-        protocol: $('routeProto').value,
-        ports: [$('routePorts').value.trim()]
-      })
-    });
-    showToast(I18N[lang].routeSaved);
-    $('routeName').value = '';
-    $('routePorts').value = '';
-    await refreshHub();
-  } catch (e) { showToast(e.message, true); }
-});
-
-window.removeRoute = async function(name) {
-  if (!confirm(`Remove route "${name}"?`)) return;
-  try {
-    await api('/api/hub/route/remove', { method: 'POST', body: JSON.stringify({ name }) });
-    showToast('قانون پورت حذف شد');
-    await refreshHub();
-  } catch (e) { showToast(e.message, true); }
-};
-
-// Foreign Node actions
-$('copyCodeBtn').addEventListener('click', async () => {
-  const code = $('nodePairCode').textContent.trim();
-  try {
-    await navigator.clipboard.writeText(code);
-    showToast(I18N[lang].copied);
-  } catch (_) {
-    const ta = document.createElement('textarea');
-    ta.value = code;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    ta.remove();
-    showToast(I18N[lang].copied);
-  }
-});
-
-$('nodeSwitchBtn').addEventListener('click', async () => {
-  try {
-    await api('/api/node/switch', {
-      method: 'POST',
-      body: JSON.stringify({
-        transport: $('nodeTrSelect').value,
-        sni: $('nodeSniInput').value.trim()
-      })
-    });
-    showToast(I18N[lang].connectedOk);
-    await refreshNode();
-  } catch (e) { showToast(e.message, true); }
-});
-
-$('addExtraBtn').addEventListener('click', async () => {
-  const port = parseInt($('exPortInput').value, 10);
-  if (!port || port < 1 || port > 65535) { showToast('شماره پورت معتبر وارد کنید', true); return; }
-  try {
-    await api('/api/node/listener/add', {
-      method: 'POST',
-      body: JSON.stringify({
-        id: $('exIdInput').value.trim() || `wg-${port}`,
-        port,
-        transport: $('exTrSelect').value,
-        sni: $('nodeSniInput').value.trim() || 'aparat.com'
-      })
-    });
-    showToast(`پورت جداگانه ${port} فعال شد! کد اتصالش را کپی و در سرور ایران دوم وارد کنید.`);
-    $('exIdInput').value = '';
-    await refreshNode();
-  } catch (e) { showToast(e.message, true); }
-});
-
-// Auth & topbar actions
-$('loginForm').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  $('loginErr').classList.add('hidden');
-  try {
-    await api('/api/login', {
-      method: 'POST',
-      body: JSON.stringify({
-        username: $('loginUser').value.trim(),
-        password: $('loginPass').value
-      })
-    });
-    $('loginPass').value = '';
-    await boot();
-  } catch (e) {
-    $('loginErr').textContent = e.message;
-    $('loginErr').classList.remove('hidden');
-  }
-});
-
-$('logoutBtn').addEventListener('click', async () => {
-  await fetch('/api/logout', { method: 'POST' });
-  showLogin();
-});
-
-$('refreshBtn').addEventListener('click', () => {
-  if (appMode === 'hub') refreshHub(); else refreshNode();
-});
-
-$('langBtn').addEventListener('click', () => {
-  lang = lang === 'fa' ? 'en' : 'fa';
-  localStorage.setItem('tp_lang', lang);
-  applyLang();
-  if (appMode === 'hub') refreshHub(); else refreshNode();
-});
-
-boot();
-</script>
+  <script src="/app.js?v=310"></script>
 </body>
 </html>

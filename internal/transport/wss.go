@@ -190,12 +190,15 @@ func dialWSS(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessi
 	}
 
 	conn := newWSConn(ws)
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	stopWatch := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	_ = conn.SetDeadline(handshakeDeadline(ctx, 10*time.Second))
 	if err := protocol.WriteHandshake(conn, cfg.Token, cfg.NodeID, poolSlot); err != nil {
+		stopWatch()
 		_ = conn.Close()
 		return nil, fmt.Errorf("wss handshake write: %w", err)
 	}
 	caps, err := protocol.ReadHandshakeReplyCaps(conn)
+	stopWatch()
 	if err != nil {
 		_ = conn.Close()
 		return nil, err

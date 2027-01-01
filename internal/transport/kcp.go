@@ -88,6 +88,7 @@ func (s *kcpServer) Serve(ctx context.Context) error {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
+			log.Printf("[hub/kcp] accept error: %v", err)
 			return nil
 		}
 		go s.handleConn(conn)
@@ -148,7 +149,7 @@ func dialKCP(ctx context.Context, cfg *config.Config, poolSlot uint16, turbo boo
 	tuneKCP(conn, turbo)
 
 	stopWatch := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
+	_ = conn.SetDeadline(handshakeDeadline(ctx, 8*time.Second))
 	if err := protocol.WriteHandshake(conn, cfg.Token, cfg.NodeID, poolSlot); err != nil {
 		stopWatch()
 		_ = conn.Close()

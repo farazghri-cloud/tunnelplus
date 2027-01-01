@@ -127,8 +127,8 @@ func (s *udpObfsServer) Serve(ctx context.Context) error {
 	for {
 		n, raddr, err := s.uc.ReadFromUDP(buf)
 		if err != nil {
-			s.closeAllSessions()
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				s.closeAllSessions()
 				return nil
 			}
 			log.Printf("[hub/udp-obfs] read error: %v", err)
@@ -184,6 +184,16 @@ func (s *udpObfsServer) handleHello(raddr *net.UDPAddr, rkey string, flowID uint
 		s.mu.Unlock()
 		return
 	}
+	// Prune closed or idle (>5m) legacy client-port sessions so map never grows unbounded over reconnects
+	if len(s.sessions) > 64 {
+		cutoff := time.Now().Add(-5 * time.Minute).UnixNano()
+		for k, old := range s.sessions {
+			if k != rkey && (old.IsClosed() || old.lastSeen.Load() < cutoff) {
+				delete(s.sessions, k)
+				go old.Close()
+			}
+		}
+	}
 	sess, exists := s.sessions[rkey]
 	if !exists || sess.IsClosed() {
 		sess = newUDPObfsServerSession(s.uc, raddr, s.block)
@@ -198,6 +208,7 @@ func (s *udpObfsServer) handleHello(raddr *net.UDPAddr, rkey string, flowID uint
 			Session: sess,
 		})
 	} else {
+		sess.lastSeen.Store(time.Now().UnixNano())
 		s.mu.Unlock()
 	}
 
@@ -232,6 +243,7 @@ type udpObfsServerSession struct {
 
 	acceptCh chan net.Conn
 	doneCh   chan struct{}
+	lastSeen atomic.Int64
 
 	mu     sync.Mutex
 	closed bool
@@ -239,7 +251,7 @@ type udpObfsServerSession struct {
 }
 
 func newUDPObfsServerSession(uc *net.UDPConn, remoteAddr *net.UDPAddr, block cipher.Block) *udpObfsServerSession {
-	return &udpObfsServerSession{
+	s := &udpObfsServerSession{
 		uc:         uc,
 		remoteAddr: remoteAddr,
 		block:      block,
@@ -247,6 +259,8 @@ func newUDPObfsServerSession(uc *net.UDPConn, remoteAddr *net.UDPAddr, block cip
 		doneCh:     make(chan struct{}),
 		flows:      make(map[uint32]*udpObfsStream),
 	}
+	s.lastSeen.Store(time.Now().UnixNano())
+	return s
 }
 
 func (s *udpObfsServerSession) sendPacket(kind byte, flowID uint32, body []byte) error {
@@ -259,6 +273,7 @@ func (s *udpObfsServerSession) sendPacket(kind byte, flowID uint32, body []byte)
 }
 
 func (s *udpObfsServerSession) deliverData(flowID uint32, body []byte) {
+	s.lastSeen.Store(time.Now().UnixNano())
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -676,9 +691,9 @@ func (s *udpObfsStream) localClose() error {
 }
 
 func (s *udpObfsStream) Close() error {
-	already := s.closed.Load()
+	wasClosed := s.closed.Swap(true)
 	_ = s.localClose()
-	if !already && s.onClose != nil {
+	if !wasClosed && s.onClose != nil {
 		s.onClose(s.flowID)
 	}
 	return nil

@@ -129,8 +129,8 @@ func (s *directPoolServer) Serve(ctx context.Context) error {
 	for {
 		rawConn, err := s.rawLn.Accept()
 		if err != nil {
-			s.closeAllSessions()
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				s.closeAllSessions()
 				return nil
 			}
 			log.Printf("[hub/%s] accept error: %v", s.cfg.Transport, err)
@@ -654,7 +654,7 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 			return nil, 0, fmt.Errorf("ws-direct dial %s: %w", cfg.HubAddr, werr)
 		}
 		wsC := newWSConn(ws)
-		_ = wsC.SetDeadline(time.Now().Add(8 * time.Second))
+		_ = wsC.SetDeadline(handshakeDeadline(ctx, 8*time.Second))
 		encConn, aerr := newAEADConn(wsC, cfg.Token, false)
 		if aerr != nil {
 			_ = wsC.Close()
@@ -681,7 +681,7 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 			return nil, 0, fmt.Errorf("tcp-stealth dial %s: %w", cfg.HubAddr, derr)
 		}
 		tuneStreamTCPConn(rawConn)
-		_ = rawConn.SetDeadline(time.Now().Add(10 * time.Second))
+		_ = rawConn.SetDeadline(handshakeDeadline(ctx, 10*time.Second))
 		stConn, serr := newStealthConn(rawConn, cfg.Token, false)
 		if serr != nil {
 			_ = rawConn.Close()
@@ -696,7 +696,7 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 			return nil, 0, fmt.Errorf("faketls dial %s: %w", cfg.HubAddr, derr)
 		}
 		tuneStreamTCPConn(rawConn)
-		_ = rawConn.SetDeadline(time.Now().Add(10 * time.Second))
+		_ = rawConn.SetDeadline(handshakeDeadline(ctx, 10*time.Second))
 		ftConn, ferr := newFakeTLSConn(rawConn, cfg.Token, cfg.TLS.SNI, false)
 		if ferr != nil {
 			_ = rawConn.Close()
@@ -711,7 +711,7 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 			return nil, 0, fmt.Errorf("tcp-direct dial %s: %w", cfg.HubAddr, derr)
 		}
 		tuneStreamTCPConn(rawConn)
-		_ = rawConn.SetDeadline(time.Now().Add(8 * time.Second))
+		_ = rawConn.SetDeadline(handshakeDeadline(ctx, 8*time.Second))
 		encConn, aerr := newAEADConn(rawConn, cfg.Token, false)
 		if aerr != nil {
 			_ = rawConn.Close()
@@ -732,12 +732,15 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 		return nil, 0, fmt.Errorf("unsupported direct-pool transport: %s", cfg.Transport)
 	}
 
-	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
+	stopWatch := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	_ = conn.SetDeadline(handshakeDeadline(ctx, 8*time.Second))
 	if err := protocol.WriteHandshake(conn, cfg.Token, cfg.NodeID, poolSlot); err != nil {
+		stopWatch()
 		_ = conn.Close()
 		return nil, 0, fmt.Errorf("%s handshake write: %w", cfg.Transport, err)
 	}
 	caps, err := protocol.ReadHandshakeReplyCaps(conn)
+	stopWatch()
 	if err != nil {
 		_ = conn.Close()
 		return nil, 0, err

@@ -70,7 +70,7 @@ func (s *quicServer) Addr() string {
 func (s *quicServer) Serve(ctx context.Context) error {
 	go func() {
 		<-ctx.Done()
-		_ = s.ln.Close()
+		_ = s.Close()
 	}()
 
 	for {
@@ -149,7 +149,7 @@ func dialQUIC(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSess
 		return nil, fmt.Errorf("quic open handshake stream: %w", err)
 	}
 
-	_ = stream.SetDeadline(time.Now().Add(8 * time.Second))
+	_ = stream.SetDeadline(handshakeDeadline(ctx, 8*time.Second))
 	if err := protocol.WriteHandshake(stream, cfg.Token, cfg.NodeID, poolSlot); err != nil {
 		_ = stream.Close()
 		_ = conn.CloseWithError(2, "handshake write failed")

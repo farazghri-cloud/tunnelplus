@@ -214,19 +214,25 @@ func dialH2(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSessio
 		remoteAddr: remoteAddr,
 	}
 
-	hsTimer := time.AfterFunc(10*time.Second, func() { _ = conn.Close() })
+	hsTimeout := time.Until(handshakeDeadline(ctx, 10*time.Second))
+	if hsTimeout < 500*time.Millisecond {
+		hsTimeout = 500 * time.Millisecond
+	}
+	hsTimer := time.AfterFunc(hsTimeout, func() { _ = conn.Close() })
+	stopHSWatch := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	if err := protocol.WriteHandshake(conn, cfg.Token, cfg.NodeID, poolSlot); err != nil {
 		hsTimer.Stop()
+		stopHSWatch()
 		_ = conn.Close()
 		return nil, fmt.Errorf("h2 handshake write: %w", err)
 	}
 	caps, err := protocol.ReadHandshakeReplyCaps(conn)
+	hsTimer.Stop()
+	stopHSWatch()
 	if err != nil {
-		hsTimer.Stop()
 		_ = conn.Close()
 		return nil, err
 	}
-	hsTimer.Stop()
 
 	sm, err := smux.Client(conn, defaultSmuxConfig())
 	if err != nil {

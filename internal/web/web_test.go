@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -186,5 +187,17 @@ func TestSmartAutoBenchmarkAndRemoteApply(t *testing.T) {
 	}
 	if len(snapAfter.ExtraListeners) != 1 || snapAfter.ExtraListeners[0].Transport != config.TransportUDPObfs {
 		t.Fatalf("extra listener did not switch cleanly: %+v", snapAfter.ExtraListeners)
+	}
+
+	// Verify embedded modular Web UI assets (index.html, styles.css, app.js) all serve HTTP 200
+	for _, asset := range []string{"/", "/styles.css", "/app.js"} {
+		resp, gerr := http.Get("http://" + panelSrv.Addr() + asset)
+		if gerr != nil {
+			t.Fatalf("GET %s failed: %v", asset, gerr)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s returned HTTP %d, want 200", asset, resp.StatusCode)
+		}
 	}
 }

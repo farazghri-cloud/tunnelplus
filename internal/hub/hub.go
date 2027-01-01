@@ -546,6 +546,11 @@ func (h *Hub) ReconcilePeers(peers []config.PeerConfig) {
 		if _, exists := desired[id]; !exists {
 			ap.cancel()
 			delete(h.peers, id)
+			h.nodesMu.Lock()
+			if entry, ok := h.nodes[id]; ok && entry.healthySessionCount() == 0 {
+				delete(h.nodes, id)
+			}
+			h.nodesMu.Unlock()
 			log.Printf("[hub] stopped direct peer %q", id)
 		}
 	}

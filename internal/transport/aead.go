@@ -283,19 +283,23 @@ func dialTCPAEAD(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxS
 		return nil, fmt.Errorf("tcp-mux dial %s: %w", cfg.HubAddr, err)
 	}
 	tuneTCPConn(rawConn)
-	_ = rawConn.SetDeadline(time.Now().Add(10 * time.Second))
+	stopWatch := context.AfterFunc(ctx, func() { _ = rawConn.Close() })
+	_ = rawConn.SetDeadline(handshakeDeadline(ctx, 10*time.Second))
 
 	encConn, err := newAEADConn(rawConn, cfg.Token, false)
 	if err != nil {
+		stopWatch()
 		_ = rawConn.Close()
 		return nil, fmt.Errorf("tcp-mux aead setup: %w", err)
 	}
 
 	if err := protocol.WriteHandshake(encConn, cfg.Token, cfg.NodeID, poolSlot); err != nil {
+		stopWatch()
 		_ = encConn.Close()
 		return nil, fmt.Errorf("tcp-mux handshake write: %w", err)
 	}
 	caps, err := protocol.ReadHandshakeReplyCaps(encConn)
+	stopWatch()
 	if err != nil {
 		_ = encConn.Close()
 		return nil, err

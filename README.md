@@ -1,137 +1,144 @@
-# TunnelPlus v2.0 — تانل فوق پیشرفته ایران به خارج با پنل وب و تست هوشمند
+# TunnelPlus v2.6 — تانل فوق‌پیشرفته ایران به خارج (۱۸ پروتکل + پنل وب + Auto-Pool)
 
-**TunnelPlus** یک موتور تانل رمزنگاری‌شده، فوق‌سریع و ضد DPI نوشته‌شده با زبان **Go** با **پنل وب گرافیکی داخلی (فارسی/انگلیسی)** روی هر دو سرور ایران و خارج است که به‌طور اختصاصی برای اتصال **یک سرور ایران (Hub)** به **یک یا چند سرور خارج (Nodes)** طراحی شده است.
-
----
-
-## ویژگی‌های کلیدی
-
-- **پنل وب دوطرفه داخلی (بدون نیاز به Nginx یا دیتابیس):**
-  - روی هر سرور خارج یک پنل وب باز می‌شود و **کد اتصال کوتاه (`TP2-...`)** می‌دهد.
-  - کد را در پنل وب سرور ایران پیست می‌کنید ← دکمه **«⚡ تست هوشمند همه پروتکل‌ها»** را می‌زنید ← سرور ایران هر ۴ پروتکل را به‌صورت واقعی تست (پینگ + سرعت Mbps) می‌کند و با **۱ کلیک** هر دو سرور را روی بهترین پروتکل متصل می‌کند!
-  - مدیریت گرافیکی چند سرور خارج و پورت فورواردینگ (TCP/UDP/وایرگارد) بدون قطعی و بدون نیاز به خط فرمان!
-  - پشتیبانی خودکار از **DoH (`1.1.1.1`)** در نصب‌کننده برای سرورهایی که DNS عادی آن‌ها بسته است.
-
-- **۸ پروتکل قدرتمند و تخصصی (تست هوشمند خودکار همه ۸ مورد در پنل وب + دو حالت مستقیم و معکوس):**
-  - `utls-wss` **(⭐ بهترین ضد DPI)**: اثرانگشت دقیق مرورگر **Google Chrome (uTLS JA3/JA4)** + WebSocket + **Smux v2** + **Decoy HTTP**
-  - `utls-tls`: اثرانگشت دقیق مرورگر **Chrome (uTLS)** + TLS 1.3 خالص + **Smux v2** + Decoy HTTP
-  - `h2-mux`: **HTTP/2 واقعی با استتار gRPC** + Chrome uTLS + **Smux v2** + Decoy HTTP/2
-  - `kcp-mux` **(⭐ پادشاه پکت‌لاس و سرعت)**: **KCP روی UDP** + تصحیح خطای **Reed-Solomon FEC (10+3)** + رمزنگاری **AES-256** + Smux v2
-  - `quic`: **QUIC / HTTP3** با استریم‌های مستقل روی UDP (بدون افت سرعت TCP-over-TCP)
-  - `wss-mux`: WebSocket روی **TLS 1.3** + **Yamux** + Decoy HTTP
-  - `tls-mux`: **TLS 1.3** خالص + **Yamux** + Decoy HTTP
-  - `tcp-mux`: رمزنگاری **AES-256-GCM** خالص + **Yamux** (سرعت خطی با AES-NI)
-  - `GRE (Layer-3 Kernel Tunnel)`: تانل کرنل لینوکس (`ip_gre` / IP Proto 47) با پشتیبانی از ۱ سرور ایران به چند سرور خارج (`10.99.x.1 <-> 10.99.x.2`)، MSS Clamping خودکار، پورت فوروارد کرنل `iptables` و پایداری پس از ریبوت (`tp-gre` / گزینه ۱۳ منوی `tp`)!
-  - **پشتیبانی همزمان از Direct Mode (ایران ← خارج) و Reverse Mode (خارج ← ایران):** اگر دیتاسنتر ایران ترافیک ورودی خارج را محدود می‌کند، از **Direct Mode** استفاده کنید تا سرور ایران خودش به ۱ یا چند سرور خارج وصل شود!
-- **امنیت در سطح سازمانی:**
-  - رمزنگاری اجباری **TLS 1.3** با تولید خودکار گواهی ECDSA P-256
-  - **Certificate SHA-256 Pinning** برای جلوگیری کامل از حملات MITM (حتی بدون نیاز به دامنه!)
-  - احراز هویت **HMAC-SHA256** با پنجره زمانی ضد Replay Attack
-- **اتصال همزمان ۱ یا چند سرور خارج به ۱ سرور ایران (1-to-N Hub):**
-  - می‌توانید همزمان چندین سرور خارج (`de-1`, `nl-1`, `fi-1`, `tr-1`, ...) را روی یک پورت واحد به یک سرور ایران متصل کنید.
-  - امکان اختصاص پورت‌های مجزا برای هر سرور خارج **یا** استفاده از حالت **Failover / Least-RTT / Round-Robin** روی یک پورت مشترک!
-- **پورت فورواردینگ فوق‌العاده انعطاف‌پذیر (TCP و UDP):**
-  - تک پورت: `2053`
-  - چند پورت همزمان: `80,443,2053,2083,8443`
-  - تغییر پورت (Remapping): `8443->443` (پورت `8443` روی ایران به `443` روی خارج)
-  - رنج پورت: `20000-20020`
-  - پشتیبانی کامل از **TCP**، **UDP** یا **هر دو همزمان (`both`)**
-- **حداکثر سرعت و پایداری:**
-  - **Connection Pooling** (چندین کانال موازی رمزنگاری‌شده برای هر سرور خارج، پیش‌فرض ۴ کانال)
-  - **Zero-Downtime Hot Reload** (اضافه/حذف پورت بدون قطع شدن تانل‌های فعال!)
-  - مانیتورینگ زنده پینگ (`RTT ms`)، ترافیک TX/RX و اتصال مجدد خودکار
-  - بهینه‌سازی خودکار هسته اوبونتو (**TCP BBR + fq + sysctl**)
+**TunnelPlus** یک موتور تانل فوق‌سریع، رمزنگاری‌شده و ضد-DPI نوشته‌شده با **Go** (تک فایل بدون وابستگی) با **پنل وب گرافیکی دوطرفه (فارسی/انگلیسی)** روی هر دو سرور ایران و خارج است که به‌طور اختصاصی برای اتصال **۱ سرور ایران به ۱ یا چند سرور خارج** (و همچنین اتصال همزمان چند سرور ایران به یک سرور خارج بدون تداخل) طراحی شده است.
 
 ---
 
 ## نصب تک‌خطی روی سرورهای اوبونتو (Ubuntu 20.04 / 22.04 / 24.04)
 
-روی سرور **ایران** و سرور(های) **خارج** دستور زیر را با دسترسی `root` اجرا کنید:
+> تمام دستورات زیر به‌صورت خودکار از **DoH (`1.1.1.1`)** پشتیبانی می‌کنند و حتی روی سرورهای ایران که DNS عادی (UDP 53) آن‌ها بسته است بدون خطا اجرا می‌شوند. با دسترسی `root` اجرا کنید:
 
+### ۱. نصب روی سرور ایران (Hub + پنل وب + بهینه‌سازی BBR)
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/tunnelplus/main/install.sh)
+bash <(curl -4 -fsSL --doh-url https://1.1.1.1/dns-query https://raw.githubusercontent.com/farazghri-cloud/tunnelplus/main/install.sh) --iran
 ```
 
-پس از نصب، منوی تعاملی به‌صورت خودکار باز می‌شود (هر زمان خواستید با دستور **`tp`** دوباره منو را باز کنید).
-
----
-
-## راهنمای سریع راه‌اندازی (۳ مرحله)
-
-### مرحله ۱: تنظیم سرور ایران (Hub)
-1. دستور نصب تک‌خطی را روی سرور **ایران** اجرا کنید.
-2. از منوی `tp` گزینه **`1) Setup Iran Server (Hub)`** را انتخاب کنید.
-3. پروتکل (پیشنهاد: `wss-mux`) و پورت تانل (پیشنهاد: `443`) را انتخاب کنید.
-4. در پایان، یک **دستور تک‌خطی آماده (Join Command)** چاپ می‌شود.
-
-### مرحله ۲: اتصال ۱ یا چند سرور خارج (Foreign Nodes)
-همان دستور تک‌خطی چاپ‌شده در سرور ایران را روی **هر سرور خارج** اجرا کنید — فقط برای هر سرور خارج مقدار `--id` را متفاوت بگذارید:
-
+### ۲. نصب روی سرور خارج (Node + پنل وب + کد اتصال `TP2-...`)
 ```bash
-# سرور خارج اول (مثلاً آلمان):
-bash <(curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/tunnelplus/main/install.sh) \
-  --node --hub IRAN_IP:443 --id de-1 --transport wss-mux --token <TOKEN> --pin <CERT_PIN> --pool 4
+bash <(curl -4 -fsSL --doh-url https://1.1.1.1/dns-query https://raw.githubusercontent.com/farazghri-cloud/tunnelplus/main/install.sh) --foreign
+```
+*(پورت آزاد `443` یا `8443` و فایروال به‌صورت خودکار تنظیم شده و آدرس پنل + رمز ورود چاپ می‌شود.)*
 
-# سرور خارج دوم (مثلاً هلند) به همان سرور ایران:
-bash <(curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/tunnelplus/main/install.sh) \
-  --node --hub IRAN_IP:443 --id nl-1 --transport wss-mux --token <TOKEN> --pin <CERT_PIN> --pool 4
+### ۳. آپدیت به آخرین نسخه (بدون پاک شدن تنظیمات — روی ایران یا خارج)
+```bash
+curl -4 -fsSL --retry 3 --doh-url https://1.1.1.1/dns-query https://raw.githubusercontent.com/farazghri-cloud/tunnelplus/main/install.sh -o /tmp/tp-install.sh && bash /tmp/tp-install.sh --no-menu && systemctl restart tunnelplus
 ```
 
-### مرحله ۳: تنظیم پورت فورواردینگ روی سرور ایران
-در سرور ایران دستور `tp` را بزنید و گزینه **`3) Add / Update Port Forwarding Rule`** را انتخاب کنید (یا مستقیم با CLI):
-
+### ۴. نصب با منوی تعاملی (حالت دستی / پیشرفته / GRE)
 ```bash
-# فوروارد چند پورت به سرور آلمان (TCP + UDP):
-tunnelplus route add -c /etc/tunnelplus/config.yaml \
-  --name germany --nodes de-1 --proto both --ports 2053,2083,8443->443
-
-# فوروارد پورت‌ها و رنج پورت به سرور هلند روی همان سرور ایران:
-tunnelplus route add -c /etc/tunnelplus/config.yaml \
-  --name netherlands --nodes nl-1 --proto tcp --ports 2087,2096,30000-30005
-
-# پورت با Failover خودکار بین آلمان و هلند (در صورت قطع آلمان، خودکار روی هلند می‌رود):
-tunnelplus route add -c /etc/tunnelplus/config.yaml \
-  --name ha-edge --nodes de-1,nl-1 --strategy failover --proto both --ports 8080->80
-```
-
-مشاهده وضعیت زنده سرورهای خارج، پینگ و پورت‌های فعال:
-```bash
-tunnelplus status
+bash <(curl -4 -fsSL --doh-url https://1.1.1.1/dns-query https://raw.githubusercontent.com/farazghri-cloud/tunnelplus/main/install.sh)
 ```
 
 ---
 
-## دستورات کاربردی CLI
+## راه‌اندازی تانل از طریق پنل وب (۳ قدم ساده)
 
+1. **در پنل وب سرور خارج** (`http://FOREIGN_IP:2099`):
+   - روی دکمه **«📋 کپی کد اتصال»** (`TP2-...`) کلیک کنید.
+2. **در پنل وب سرور ایران** (`http://IRAN_IP:2099`):
+   - کد اتصال را پیست کنید و روی **«⚡ تست هوشمند همه پروتکل‌ها (Auto-Test)»** بزنید.
+   - سرور ایران هر **۱۸ پروتکل** را به‌صورت واقعی تست (پینگ + سرعت ۴کاناله) می‌کند و بهترین پروتکل را مشخص می‌کند؛ با **۱ کلیک** هر دو سرور به هم متصل می‌شوند.
+   - حالت **`🤖 Auto-Pool`** به‌صورت پیش‌فرض فعال است و بر اساس تعداد کاربران زنده و قدرت CPU سرور، تعداد کانال‌ها را بدون قطعی تنظیم می‌کند.
+3. **تنظیم پورت فورواردینگ (بدون قطعی):**
+   - در بخش «مدیریت پورت فورواردینگ» نام دلخواه، سرور(های) خارج مقصد، پروتکل (`TCP + UDP` یا `UDP` برای وایرگارد) و پورت‌ها را وارد و ذخیره کنید:
+     - تک پورت: `42144`
+     - چند پورت همزمان: `2053,2083,8443`
+     - تغییر پورت (Remap): `8443->443`
+     - رنج پورت: `20000-20020`
+     - وایرگارد آماده: دکمه **`🛡️ پیش‌فرض وایرگارد (51820 UDP)`**
+
+---
+
+## اتصال همزمان دو سرور ایران به یک سرور خارج (مثلاً V2Ray + وایرگارد)
+
+اگر روی یک سرور خارج همزمان V2Ray و WireGuard دارید و می‌خواهید به **دو سرور ایران جداگانه** وصل شوند بدون اینکه تست یا تغییر پروتکل یکی، دیگری را قطع کند:
+
+1. در پنل سرور خارج (`http://FOREIGN_IP:2099`) به بخش **«🔌 پورت‌های تانل جداگانه»** بروید.
+2. یک پورت جداگانه (مثلاً **`2083`** با نام `wg-1`) بسازید و در فایروال سرور خارج باز کنید:
+   ```bash
+   ufw allow 2083/tcp 2>/dev/null; ufw allow 2083/udp 2>/dev/null
+   ```
+3. **کد اتصال مستقلِ همان پورت `2083`** را کپی و در پنل سرور ایران دوم پیست کنید.
+   - پورت اصلی (`8443` / `443`) برای سرور ایران اول و پورت جدید (`2083`) برای سرور ایران دوم **کاملاً مستقل و بدون تداخل** عمل می‌کنند!
+
+---
+
+## لیست کامل ۱۸ پروتکل (+ تانل کرنل GRE)
+
+### 🥷 پروتکل‌های مخفی ضد-DPI شدید (Stealth)
+| پروتکل | ویژگی کلیدی | بهترین کاربرد |
+|---|---|---|
+| `tcp-stealth` | رمزنگاری ۲ بایت طول فریم + هندشیک فرگمنت‌شده + پدینگ تصادفی + AES-256-GCM | دیتاسنترهایی با DPI بسیار شدید و فیلترینگ آماری |
+| `tls-frag` | Chrome uTLS 1.3 با فرگمنت ClientHello (`20..44B`) | دور زدن فیلتر SNI و تایم‌اوت هندشیک TLS |
+| `faketls` | شبیه‌ساز رکورد TLS 1.3 (`17 03 03`) یک‌مرحله‌ای بدون سرتیفیکیت واقعی | عبور در شرایطی که هم TLS خودامضا و هم TCP خام مسدود است |
+
+### 🛡️ پروتکل‌های اختصاصی وایرگارد و ضد-فیلتر TLS
+| پروتکل | ویژگی کلیدی | بهترین کاربرد |
+|---|---|---|
+| `udp-obfs` | ارسال مستقیم Stateless UDP با مبهم‌سازی سخت‌افزاری AES-CTR (فقط UDP) | **بهترین پروتکل برای وایرگارد (`51820 UDP`)** بدون افت سرعت TCP-over-TCP |
+| `kcp-fast` | توربو UDP KCP با تیک `5ms` و پنجره `4096` (بدون سربار FEC) | وایرگارد و TCP روی لینک‌های دارای پکت‌لاس متوسط |
+| `ws-direct` | ۱به۱ HTTP/1.1 WebSocket + AES-256-GCM بدون هندشیک TLS | سرورهای ایرانی که هندشیک TLS روی آن‌ها مسدود/کند است |
+
+### ⚡ پروتکل‌های ۱به۱ فوق‌سریع بدون صف (Zero-HoL Pre-Warmed)
+| پروتکل | ویژگی کلیدی | بهترین کاربرد |
+|---|---|---|
+| `utls-wss-direct` | ۱به۱ Chrome uTLS 1.3 + WebSocket + Decoy (بدون صف Smux) | بهترین ترکیب ضد-DPI + سرعت بالا برای سرورهای پرترافیک |
+| `utls-direct` | ۱به۱ Chrome uTLS 1.3 خالص + Decoy (بدون سربار ماسک WS) | پینگ پایین، مصرف CPU کمتر و سرعت عالی برای هزاران کاربر همزمان |
+| `raw-direct` | احراز هویت HMAC + **`splice(2)` کرنل لینوکس (Zero-Copy)** | حداکثر سرعت ممکن و پینگ خام (مناسب ترافیک رمزنگاری‌شده VLESS/Reality/Trojan) |
+| `tcp-direct` | ۱به۱ AES-256-GCM خالص بدون TLS و بدون صف | سرعت خطی AES-NI بدون اثرانگشت TLS/SNI |
+
+### 🔀 پروتکل‌های مالتی‌پلکس، UDP و Layer-3
+- `utls-wss` / `utls-tls` / `h2-mux` (Chrome uTLS + Smux v2 + Decoy)
+- `kcp-mux` (UDP KCP + Reed-Solomon FEC 10+3 + AES-256 — ضد پکت‌لاس شدید)
+- `quic` (UDP QUIC / HTTP3 با 0-RTT و پنجره `64 MiB`)
+- `wss-mux` / `tls-mux` / `tcp-mux` (مالتی‌پلکس Yamux)
+- **`GRE` (Layer-3 Kernel Tunnel):** مدیریت کامل تانل کرنل لینوکس با دستور `tp-gre` یا گزینه ۱۳ در منوی `tp`
+
+---
+
+## دستورات کاربردی و مدیریت سریع
+
+### بازیابی یا تغییر رمز عبور پنل وب (بدون پاک شدن تنظیمات)
+```bash
+# تنظیم رمز دلخواه:
+tunnelplus panel enable --pass 'YourNewPass123' && systemctl restart tunnelplus
+
+# یا ساخت خودکار رمز تصادفی امن:
+tunnelplus panel enable && systemctl restart tunnelplus
+```
+
+### سایر دستورات پرکاربرد
 | دستور | عملکرد |
 |---|---|
-| `tp` | باز کردن منوی تعاملی مدیریت TunnelPlus |
-| `tunnelplus status` | نمایش زنده سرورهای خارج متصل، پینگ (RTT)، تعداد کانال‌ها، ترافیک و پورت‌ها |
-| `tunnelplus route list -c /etc/tunnelplus/config.yaml` | لیست تمام قوانین پورت فورواردینگ |
-| `tunnelplus reload` | بارگذاری مجدد پورت‌ها بدون قطعی (Zero-Downtime) |
+| `tunnelplus status` | مشاهده زنده سرورهای خارج، پینگ (RTT)، حالت Auto-Pool، استریم‌ها و پورت‌ها |
+| `tunnelplus panel code` | چاپ مجدد کد اتصال (`TP2-...`) روی سرور خارج |
 | `journalctl -u tunnelplus -f` | مشاهده لاگ زنده سرویس |
+| `systemctl restart tunnelplus` | ری‌استارت سرویس |
+| `tp` | باز کردن منوی تعاملی پیشرفته |
+| `tp-gre` | مدیریت تانل کرنل GRE (لایه ۳) |
+| `tunnelplus version` | نمایش نسخه نصب‌شده |
 
-## حذف کامل (Uninstall)
-
+### حذف کامل (Uninstall)
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/tunnelplus/main/install.sh) --uninstall
+bash <(curl -4 -fsSL --doh-url https://1.1.1.1/dns-query https://raw.githubusercontent.com/farazghri-cloud/tunnelplus/main/install.sh) --uninstall
 ```
 
 ---
 
-## Architecture Overview (English)
+## Architecture & Technical Highlights (English)
 
 ```
-Clients (Iran) ──▶ [Iran Hub: Forwarded TCP/UDP Ports]
+Clients (Iran) ──▶ [Iran Hub: TCP/UDP Port Forwarders + Auto-Pool Scaler]
                          │
         ┌────────────────┼────────────────┐
-        ▼ (TLS1.3/WSS/QUIC Mux Pool)      ▼ (TLS1.3/WSS/QUIC Mux Pool)
-  [Foreign Node: de-1]              [Foreign Node: nl-1]
+        ▼ (18 Transports: Zero-HoL 1-to-1 / Stealth / UDP-Obfs / Mux)
+  [Foreign Node 1]                  [Foreign Node N (Multi-Port Isolated)]
         │                                 │
         ▼                                 ▼
-  Upstream Services                 Upstream Services
+  Upstream Services (Xray / V2Ray / WireGuard / Game / TCP / UDP)
 ```
 
-- **Language:** Go 1.23 (static zero-dependency Linux `amd64` & `arm64` binaries)
-- **Transports:** `wss-mux` (WSS + TLS 1.3 + Yamux + Decoy HTTP), `tls-mux` (TLS 1.3 + Yamux + Decoy HTTP), `quic` (QUIC + TLS 1.3 native streams)
+- **Engine:** Go 1.23 static zero-dependency Linux `amd64` & `arm64` binaries
+- **Performance:** 0-RTT Fast Stream Open, Linux `splice(2)` zero-copy forwarding, Adaptive Auto-Pool with zero-downtime graceful draining, automatic `GOMEMLIMIT` (50% of system RAM), Linux TCP BBR auto-tuning + `tcp_notsent_lowat` & `tcp_mtu_probing=2`
+- **Security:** TLS 1.3 + SHA-256 Certificate Pinning, HMAC-SHA256 anti-replay handshakes, active-probe Nginx HTTP decoy, per-port isolated multi-Iran endpoints
 - **License:** MIT

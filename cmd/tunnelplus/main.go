@@ -1,0 +1,650 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/farazghri-cloud/tunnelplus/internal/config"
+	tpcrypto "github.com/farazghri-cloud/tunnelplus/internal/crypto"
+	"github.com/farazghri-cloud/tunnelplus/internal/hub"
+	"github.com/farazghri-cloud/tunnelplus/internal/node"
+)
+
+var (
+	version = "1.0.0"
+	commit  = "dev"
+)
+
+const repoRawInstallerURL = "https://raw.githubusercontent.com/farazghri-cloud/tunnelplus/main/install.sh"
+
+func main() {
+	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
+
+	if len(os.Args) < 2 {
+		printUsage()
+		os.Exit(1)
+	}
+
+	sub := os.Args[1]
+	args := os.Args[2:]
+
+	var err error
+	switch sub {
+	case "run":
+		err = cmdRun(args)
+	case "init-hub":
+		err = cmdInitHub(args)
+	case "init-node":
+		err = cmdInitNode(args)
+	case "route":
+		err = cmdRoute(args)
+	case "status":
+		err = cmdStatus(args)
+	case "reload":
+		err = cmdReload(args)
+	case "cert-pin":
+		err = cmdCertPin(args)
+	case "join-cmd":
+		err = cmdJoinCmd(args)
+	case "version", "-v", "--version":
+		fmt.Printf("tunnelplus %s (%s)\n", version, commit)
+		return
+	case "help", "-h", "--help":
+		printUsage()
+		return
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", sub)
+		printUsage()
+		os.Exit(1)
+	}
+
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func printUsage() {
+	fmt.Print(`TunnelPlus - High-Performance Encrypted Multi-Node Reverse Tunnel (Iran <-> Foreign)
+
+Usage:
+  tunnelplus <command> [flags]
+
+Commands:
+  run         Start the Hub (Iran) or Node (Foreign) daemon
+  init-hub    Initialize an Iran Hub configuration & TLS 1.3 certificate
+  init-node   Initialize a Foreign Node configuration
+  route       Manage port forwarding rules (add | remove | list)
+  status      Show live Hub status, connected foreign nodes, RTT & active ports
+  reload      Hot-reload Hub port forwarding rules with zero downtime
+  join-cmd    Print one-line Foreign server join command from Hub config
+  cert-pin    Print SHA-256 certificate pin for a TLS certificate
+  version     Print version information
+`)
+}
+
+func cmdRun(args []string) error {
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	cfgPath := fs.String("c", "/etc/tunnelplus/config.yaml", "Path to YAML configuration file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	switch cfg.Mode {
+	case config.ModeHub:
+		h, err := hub.New(cfg, *cfgPath, version)
+		if err != nil {
+			return err
+		}
+
+		reloadCh := make(chan os.Signal, 1)
+		notifyReload(reloadCh)
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-reloadCh:
+					if n, rerr := h.ReloadFromDisk(); rerr != nil {
+						log.Printf("[hub] SIGHUP reload failed: %v", rerr)
+					} else {
+						log.Printf("[hub] SIGHUP reload succeeded (%d listeners)", n)
+					}
+				}
+			}
+		}()
+
+		return h.Serve(ctx)
+
+	case config.ModeNode:
+		n, err := node.New(cfg)
+		if err != nil {
+			return err
+		}
+		return n.Run(ctx)
+
+	default:
+		return fmt.Errorf("unsupported mode: %s", cfg.Mode)
+	}
+}
+
+func cmdInitHub(args []string) error {
+	fs := flag.NewFlagSet("init-hub", flag.ExitOnError)
+	cfgPath := fs.String("c", "/etc/tunnelplus/hub.yaml", "Output config path")
+	listen := fs.String("listen", "0.0.0.0:443", "Hub listen address (ip:port)")
+	tr := fs.String("transport", config.TransportWSS, "Transport: wss-mux | tls-mux | quic")
+	wsPath := fs.String("ws-path", "/api/v2/stream", "WebSocket path (for wss-mux)")
+	sni := fs.String("sni", "www.cloudflare.com", "TLS SNI / Certificate CN")
+	token := fs.String("token", "", "Shared secret token (auto-generated if empty)")
+	certFile := fs.String("cert", "/etc/tunnelplus/certs/server.crt", "TLS certificate path")
+	keyFile := fs.String("key", "/etc/tunnelplus/certs/server.key", "TLS private key path")
+	adminAPI := fs.String("admin-api", "127.0.0.1:9099", "Local Admin API bind address")
+	publicIP := fs.String("public-ip", "YOUR_IRAN_IP", "Iran server public IP/domain (for join command display)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	tok := strings.TrimSpace(*token)
+	if tok == "" {
+		var err error
+		tok, err = tpcrypto.GenerateToken()
+		if err != nil {
+			return fmt.Errorf("generate token: %w", err)
+		}
+	}
+
+	cfg := &config.Config{
+		Mode:      config.ModeHub,
+		Listen:    *listen,
+		Transport: *tr,
+		WSPath:    *wsPath,
+		Token:     tok,
+		AdminAPI:  *adminAPI,
+		TLS: config.TLSConfig{
+			CertFile: *certFile,
+			KeyFile:  *keyFile,
+			AutoCert: true,
+			SNI:      *sni,
+		},
+		Decoy: config.DecoyConfig{
+			Enabled:    true,
+			StatusCode: 200,
+		},
+	}
+
+	if err := config.Save(*cfgPath, cfg); err != nil {
+		return err
+	}
+
+	_, pin, err := tpcrypto.EnsureHubCertificate(cfg.TLS)
+	if err != nil {
+		return err
+	}
+
+	_, port := splitHostPortDefault(cfg.Listen, "443")
+
+	fmt.Println("============================================================")
+	fmt.Println("  TunnelPlus Hub (Iran Server) Initialized Successfully!")
+	fmt.Println("============================================================")
+	fmt.Printf("  Config     : %s\n", *cfgPath)
+	fmt.Printf("  Listen     : %s\n", cfg.Listen)
+	fmt.Printf("  Transport  : %s\n", cfg.Transport)
+	if cfg.Transport == config.TransportWSS {
+		fmt.Printf("  WS Path    : %s\n", cfg.WSPath)
+	}
+	fmt.Printf("  SNI        : %s\n", cfg.TLS.SNI)
+	fmt.Printf("  Token      : %s\n", cfg.Token)
+	fmt.Printf("  Cert Pin   : %s\n", pin)
+	fmt.Println("------------------------------------------------------------")
+	fmt.Println("  Run this ONE-LINE command on EACH Foreign Server (change --id for each server):")
+	fmt.Println()
+	fmt.Println(" ", buildJoinCommand(*publicIP, port, "de-1", cfg, pin, 4))
+	fmt.Println("============================================================")
+	return nil
+}
+
+func cmdInitNode(args []string) error {
+	fs := flag.NewFlagSet("init-node", flag.ExitOnError)
+	cfgPath := fs.String("c", "/etc/tunnelplus/node.yaml", "Output config path")
+	nodeID := fs.String("id", "foreign-1", "Unique Foreign node identifier (e.g., de-1, nl-1)")
+	hubAddr := fs.String("hub", "", "Iran Hub address (IRAN_IP:PORT)")
+	tr := fs.String("transport", config.TransportWSS, "Transport: wss-mux | tls-mux | quic")
+	wsPath := fs.String("ws-path", "/api/v2/stream", "WebSocket path (for wss-mux)")
+	token := fs.String("token", "", "Shared secret token from Iran Hub")
+	pin := fs.String("pin", "", "Hub TLS certificate SHA-256 pin")
+	sni := fs.String("sni", "www.cloudflare.com", "TLS SNI")
+	pool := fs.Int("pool", 4, "Connection pool size (1-32)")
+	insecure := fs.Bool("insecure", false, "Skip TLS verification if cert pin is not provided")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	if strings.TrimSpace(*hubAddr) == "" {
+		return fmt.Errorf("--hub is required (e.g., --hub 1.2.3.4:443)")
+	}
+	if strings.TrimSpace(*token) == "" {
+		return fmt.Errorf("--token is required")
+	}
+
+	cfg := &config.Config{
+		Mode:      config.ModeNode,
+		NodeID:    strings.TrimSpace(*nodeID),
+		HubAddr:   strings.TrimSpace(*hubAddr),
+		Transport: strings.TrimSpace(*tr),
+		WSPath:    strings.TrimSpace(*wsPath),
+		Token:     strings.TrimSpace(*token),
+		PoolSize:  *pool,
+		TLS: config.TLSConfig{
+			SNI:                strings.TrimSpace(*sni),
+			CertPin:            strings.TrimSpace(*pin),
+			InsecureSkipVerify: *insecure || strings.TrimSpace(*pin) == "",
+		},
+	}
+
+	if err := config.Save(*cfgPath, cfg); err != nil {
+		return err
+	}
+
+	fmt.Printf("Foreign Node %q configured at %s (hub=%s, transport=%s, pool=%d)\n",
+		cfg.NodeID, *cfgPath, cfg.HubAddr, cfg.Transport, cfg.PoolSize)
+	return nil
+}
+
+func cmdRoute(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: tunnelplus route <add|remove|list> [flags]")
+	}
+	action := args[0]
+	rest := args[1:]
+
+	switch action {
+	case "add":
+		fs := flag.NewFlagSet("route add", flag.ExitOnError)
+		cfgPath := fs.String("c", "/etc/tunnelplus/hub.yaml", "Path to hub.yaml")
+		name := fs.String("name", "", "Route name (e.g., germany-main)")
+		nodesStr := fs.String("nodes", "", "Comma-separated foreign node IDs (e.g., de-1 or de-1,nl-1)")
+		strategy := fs.String("strategy", config.StrategyFailover, "Multi-node strategy: failover | least-rtt | round-robin")
+		proto := fs.String("proto", config.ProtoBoth, "Protocol: tcp | udp | both")
+		bindIP := fs.String("bind", "0.0.0.0", "Listen bind IP on Iran server")
+		portsStr := fs.String("ports", "", "Comma-separated ports (e.g., 443,2053,8443->443,20000-20010)")
+		apiAddr := fs.String("api", "", "Admin API address for live reload (defaults to hub.yaml admin_api)")
+		noReload := fs.Bool("no-reload", false, "Do not trigger live reload after saving")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+
+		if strings.TrimSpace(*name) == "" {
+			return fmt.Errorf("--name is required")
+		}
+		nodes := splitCSV(*nodesStr)
+		if len(nodes) == 0 {
+			return fmt.Errorf("--nodes is required (e.g., --nodes de-1)")
+		}
+		ports := splitCSV(*portsStr)
+		if len(ports) == 0 {
+			return fmt.Errorf("--ports is required (e.g., --ports 2053,2083,8443->443)")
+		}
+
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			return err
+		}
+		if cfg.Mode != config.ModeHub {
+			return fmt.Errorf("route commands can only modify a hub config")
+		}
+
+		newRoute := config.RouteConfig{
+			Name:     strings.TrimSpace(*name),
+			Strategy: strings.TrimSpace(*strategy),
+			Protocol: strings.TrimSpace(*proto),
+			BindIP:   strings.TrimSpace(*bindIP),
+			Ports:    ports,
+		}
+		if len(nodes) == 1 {
+			newRoute.Node = nodes[0]
+		} else {
+			newRoute.Nodes = nodes
+		}
+
+		replaced := false
+		for i, r := range cfg.Routes {
+			if r.Name == newRoute.Name {
+				cfg.Routes[i] = newRoute
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			cfg.Routes = append(cfg.Routes, newRoute)
+		}
+
+		if err := config.Save(*cfgPath, cfg); err != nil {
+			return err
+		}
+
+		verb := "Added"
+		if replaced {
+			verb = "Updated"
+		}
+		fmt.Printf("%s route %q -> nodes=%v proto=%s ports=%v\n", verb, newRoute.Name, nodes, newRoute.Protocol, newRoute.Ports)
+
+		if !*noReload {
+			targetAPI := *apiAddr
+			if targetAPI == "" {
+				targetAPI = cfg.AdminAPI
+			}
+			if targetAPI != "" {
+				if n, rerr := triggerReload(targetAPI); rerr == nil {
+					fmt.Printf("Live hub reloaded successfully (%d active listeners).\n", n)
+				} else {
+					fmt.Printf("Saved to disk (hub not running or reload skipped: %v).\n", rerr)
+				}
+			}
+		}
+		return nil
+
+	case "remove", "rm", "del":
+		fs := flag.NewFlagSet("route remove", flag.ExitOnError)
+		cfgPath := fs.String("c", "/etc/tunnelplus/hub.yaml", "Path to hub.yaml")
+		name := fs.String("name", "", "Route name to remove")
+		apiAddr := fs.String("api", "", "Admin API address")
+		noReload := fs.Bool("no-reload", false, "Do not trigger live reload after saving")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*name) == "" {
+			return fmt.Errorf("--name is required")
+		}
+
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			return err
+		}
+		kept := make([]config.RouteConfig, 0, len(cfg.Routes))
+		found := false
+		for _, r := range cfg.Routes {
+			if r.Name == *name {
+				found = true
+				continue
+			}
+			kept = append(kept, r)
+		}
+		if !found {
+			return fmt.Errorf("route %q not found", *name)
+		}
+		cfg.Routes = kept
+
+		if err := config.Save(*cfgPath, cfg); err != nil {
+			return err
+		}
+		fmt.Printf("Removed route %q.\n", *name)
+
+		if !*noReload {
+			targetAPI := *apiAddr
+			if targetAPI == "" {
+				targetAPI = cfg.AdminAPI
+			}
+			if targetAPI != "" {
+				if n, rerr := triggerReload(targetAPI); rerr == nil {
+					fmt.Printf("Live hub reloaded successfully (%d active listeners).\n", n)
+				}
+			}
+		}
+		return nil
+
+	case "list", "ls":
+		fs := flag.NewFlagSet("route list", flag.ExitOnError)
+		cfgPath := fs.String("c", "/etc/tunnelplus/hub.yaml", "Path to hub.yaml")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			return err
+		}
+		if len(cfg.Routes) == 0 {
+			fmt.Println("No port forwarding routes configured.")
+			return nil
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tNODES\tSTRATEGY\tPROTO\tPORTS")
+		for _, r := range cfg.Routes {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
+				r.Name,
+				strings.Join(r.TargetNodes(), ","),
+				r.Strategy,
+				r.Protocol,
+				strings.Join(r.Ports, ","),
+			)
+		}
+		_ = tw.Flush()
+		return nil
+
+	default:
+		return fmt.Errorf("unknown route subcommand %q (expected add, remove, or list)", action)
+	}
+}
+
+func cmdStatus(args []string) error {
+	fs := flag.NewFlagSet("status", flag.ExitOnError)
+	apiAddr := fs.String("api", "127.0.0.1:9099", "Hub Admin API address")
+	asJSON := fs.Bool("json", false, "Output raw JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	client := &http.Client{Timeout: 4 * time.Second}
+	resp, err := client.Get("http://" + *apiAddr + "/status")
+	if err != nil {
+		return fmt.Errorf("cannot reach Hub Admin API at %s: %w", *apiAddr, err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		fmt.Println(string(body))
+		return nil
+	}
+
+	var snap hub.StatusSnapshot
+	if err := json.Unmarshal(body, &snap); err != nil {
+		return err
+	}
+
+	fmt.Println("======================================================================")
+	fmt.Printf("  TunnelPlus Hub v%s  |  Uptime: %s  |  Transport: %s\n",
+		snap.Version, formatDuration(time.Duration(snap.UptimeSec)*time.Second), snap.Transport)
+	fmt.Printf("  Listen: %s  |  Active Streams: %d  |  TX: %s  |  RX: %s\n",
+		snap.Listen, snap.ActiveConns, formatBytes(snap.TotalTX), formatBytes(snap.TotalRX))
+	fmt.Printf("  Cert Pin: %s\n", snap.CertPin)
+	fmt.Println("======================================================================")
+
+	fmt.Println("\nConnected Foreign Servers (Nodes):")
+	if len(snap.Nodes) == 0 {
+		fmt.Println("  (no foreign servers connected yet)")
+	} else {
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "  NODE ID\tREMOTE IP\tPOOL\tRTT\tSTREAMS\tTX\tRX\tSTATE")
+		for _, n := range snap.Nodes {
+			state := "ONLINE"
+			if n.Sessions == 0 {
+				state = "OFFLINE"
+			}
+			rtt := "-"
+			if n.RTTMs > 0 {
+				rtt = fmt.Sprintf("%.1f ms", n.RTTMs)
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%d\t%s\t%d\t%s\t%s\t%s\n",
+				n.NodeID, n.RemoteIP, n.Sessions, rtt, n.ActiveStreams,
+				formatBytes(n.BytesTX), formatBytes(n.BytesRX), state)
+		}
+		_ = tw.Flush()
+	}
+
+	fmt.Println("\nActive Port Forwarding Listeners:")
+	if len(snap.Listeners) == 0 {
+		fmt.Println("  (no forwarding ports configured)")
+	} else {
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "  ROUTE\tPROTO\tIRAN LISTEN\tFOREIGN TARGET\tNODES\tSTRATEGY")
+		for _, l := range snap.Listeners {
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n",
+				l.RouteName, strings.ToUpper(l.Protocol), l.ListenAddr, l.TargetAddr,
+				strings.Join(l.Nodes, ","), l.Strategy)
+		}
+		_ = tw.Flush()
+	}
+	fmt.Println()
+	return nil
+}
+
+func cmdReload(args []string) error {
+	fs := flag.NewFlagSet("reload", flag.ExitOnError)
+	apiAddr := fs.String("api", "127.0.0.1:9099", "Hub Admin API address")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	n, err := triggerReload(*apiAddr)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Hub reloaded successfully (%d active listeners).\n", n)
+	return nil
+}
+
+func cmdCertPin(args []string) error {
+	fs := flag.NewFlagSet("cert-pin", flag.ExitOnError)
+	certPath := fs.String("cert", "/etc/tunnelplus/certs/server.crt", "Path to TLS PEM certificate")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	pin, err := tpcrypto.CertPinFromFile(*certPath)
+	if err != nil {
+		return err
+	}
+	fmt.Println(pin)
+	return nil
+}
+
+func cmdJoinCmd(args []string) error {
+	fs := flag.NewFlagSet("join-cmd", flag.ExitOnError)
+	cfgPath := fs.String("c", "/etc/tunnelplus/hub.yaml", "Path to hub.yaml")
+	publicIP := fs.String("public-ip", "YOUR_IRAN_IP", "Iran Hub public IP or domain")
+	nodeID := fs.String("id", "de-1", "Suggested Foreign Node ID")
+	pool := fs.Int("pool", 4, "Pool size")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	pin, err := tpcrypto.CertPinFromFile(cfg.TLS.CertFile)
+	if err != nil {
+		return err
+	}
+	_, port := splitHostPortDefault(cfg.Listen, "443")
+	fmt.Println(buildJoinCommand(*publicIP, port, *nodeID, cfg, pin, *pool))
+	return nil
+}
+
+func buildJoinCommand(publicIP, port, nodeID string, cfg *config.Config, pin string, pool int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "bash <(curl -fsSL %s) --node --hub %s:%s --id %s --transport %s --token %s --pin %s --sni %s --pool %d",
+		repoRawInstallerURL, publicIP, port, nodeID, cfg.Transport, cfg.Token, pin, cfg.TLS.SNI, pool)
+	if cfg.Transport == config.TransportWSS && cfg.WSPath != "" {
+		fmt.Fprintf(&b, " --ws-path %s", cfg.WSPath)
+	}
+	return b.String()
+}
+
+func triggerReload(apiAddr string) (int, error) {
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Post("http://"+apiAddr+"/reload", "application/json", nil)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+
+	var result struct {
+		OK        bool   `json:"ok"`
+		Listeners int    `json:"listeners"`
+		Error     string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return 0, err
+	}
+	if !result.OK {
+		return 0, fmt.Errorf("%s", result.Error)
+	}
+	return result.Listeners, nil
+}
+
+func splitCSV(s string) []string {
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func splitHostPortDefault(addr, defPort string) (string, string) {
+	if idx := strings.LastIndex(addr, ":"); idx != -1 {
+		return addr[:idx], addr[idx+1:]
+	}
+	return addr, defPort
+}
+
+func formatBytes(b int64) string {
+	const unit = 1024
+	if b < unit {
+		return fmt.Sprintf("%d B", b)
+	}
+	div, exp := int64(unit), 0
+	for n := b / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.2f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
+}
+
+func formatDuration(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm%ds", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	hours := int(d.Hours())
+	mins := int(d.Minutes()) % 60
+	if hours < 24 {
+		return fmt.Sprintf("%dh%dm", hours, mins)
+	}
+	return fmt.Sprintf("%dd%dh", hours/24, hours%24)
+}

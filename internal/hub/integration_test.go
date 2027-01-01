@@ -1,0 +1,392 @@
+package hub_test
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/farazghri-cloud/tunnelplus/internal/config"
+	"github.com/farazghri-cloud/tunnelplus/internal/hub"
+	"github.com/farazghri-cloud/tunnelplus/internal/node"
+)
+
+func getFreeTCPPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("getFreeTCPPort: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
+func getFreeUDPPort(t *testing.T) int {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("getFreeUDPPort: %v", err)
+	}
+	port := pc.LocalAddr().(*net.UDPAddr).Port
+	_ = pc.Close()
+	return port
+}
+
+func startTCPEcho(t *testing.T, prefix string) (string, func()) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("startTCPEcho: %v", err)
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 4096)
+				for {
+					n, err := conn.Read(buf)
+					if n > 0 {
+						_, _ = conn.Write([]byte(prefix + string(buf[:n])))
+					}
+					if err != nil {
+						return
+					}
+				}
+			}(c)
+		}
+	}()
+	return ln.Addr().String(), func() { _ = ln.Close() }
+}
+
+func startUDPEcho(t *testing.T, prefix string) (string, func()) {
+	t.Helper()
+	addr, err := net.ResolveUDPAddr("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("resolve udp: %v", err)
+	}
+	uc, err := net.ListenUDP("udp", addr)
+	if err != nil {
+		t.Fatalf("listen udp: %v", err)
+	}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, raddr, err := uc.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			_, _ = uc.WriteToUDP([]byte(prefix+string(buf[:n])), raddr)
+		}
+	}()
+	return uc.LocalAddr().String(), func() { _ = uc.Close() }
+}
+
+func waitForNodes(t *testing.T, h *hub.Hub, expected map[string]int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		snap := h.Snapshot()
+		found := make(map[string]int)
+		for _, n := range snap.Nodes {
+			found[n.NodeID] = n.Sessions
+		}
+		ok := true
+		for id, minSess := range expected {
+			if found[id] < minSess {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for foreign nodes %v; current snapshot: %+v", expected, h.Snapshot().Nodes)
+}
+
+func tcpRoundTrip(t *testing.T, addr, payload string) string {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		t.Fatalf("tcp dial %s: %v", addr, err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Write([]byte(payload)); err != nil {
+		t.Fatalf("tcp write: %v", err)
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		t.Fatalf("tcp read: %v", err)
+	}
+	return string(buf[:n])
+}
+
+func udpRoundTrip(t *testing.T, addr, payload string) string {
+	t.Helper()
+	conn, err := net.DialTimeout("udp", addr, 5*time.Second)
+	if err != nil {
+		t.Fatalf("udp dial %s: %v", addr, err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Write([]byte(payload)); err != nil {
+		t.Fatalf("udp write: %v", err)
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		t.Fatalf("udp read: %v", err)
+	}
+	return string(buf[:n])
+}
+
+func TestEndToEndMultiNodeAllTransports(t *testing.T) {
+	transports := []string{
+		config.TransportWSS,
+		config.TransportTLS,
+		config.TransportQUIC,
+	}
+
+	for _, tr := range transports {
+		t.Run(tr, func(t *testing.T) {
+			runMultiNodeScenario(t, tr)
+		})
+	}
+}
+
+func runMultiNodeScenario(t *testing.T, tr string) {
+	dir := t.TempDir()
+	token := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+
+	// Simulated upstream services on Foreign Server 1 (de-1) and Foreign Server 2 (nl-1)
+	deTCPAddr, stopDeTCP := startTCPEcho(t, "DE:")
+	defer stopDeTCP()
+	nlTCPAddr, stopNlTCP := startTCPEcho(t, "NL:")
+	defer stopNlTCP()
+	deUDPAddr, stopDeUDP := startUDPEcho(t, "DE-UDP:")
+	defer stopDeUDP()
+
+	// Forwarded ports on the Iran Hub
+	iranPortDE := getFreeTCPPort(t)
+	iranPortNL := getFreeTCPPort(t)
+	iranPortHA := getFreeTCPPort(t)
+	iranPortUDP := getFreeUDPPort(t)
+
+	// Pick a free concrete port for Hub transport so we know HubAddr immediately
+	var hubPort int
+	if tr == config.TransportQUIC {
+		hubPort = getFreeUDPPort(t)
+	} else {
+		hubPort = getFreeTCPPort(t)
+	}
+	hubAddr := fmt.Sprintf("127.0.0.1:%d", hubPort)
+
+	hubCfg := &config.Config{
+		Mode:      config.ModeHub,
+		Listen:    hubAddr,
+		Transport: tr,
+		WSPath:    "/secret/ws",
+		Token:     token,
+		AdminAPI:  "127.0.0.1:0",
+		TLS: config.TLSConfig{
+			CertFile: filepath.Join(dir, "server.crt"),
+			KeyFile:  filepath.Join(dir, "server.key"),
+			AutoCert: true,
+			SNI:      "edge.example.com",
+		},
+		Decoy: config.DecoyConfig{
+			Enabled:    true,
+			StatusCode: 200,
+			Body:       "<html><body>Decoy OK</body></html>",
+		},
+		PingInterval: config.Duration{Duration: 2 * time.Second},
+		Routes: []config.RouteConfig{
+			{
+				Name:     "de-tcp",
+				Node:     "de-1",
+				Protocol: config.ProtoTCP,
+				BindIP:   "127.0.0.1",
+				Ports:    []string{fmt.Sprintf("%d->%s", iranPortDE, deTCPAddr)},
+			},
+			{
+				Name:     "nl-tcp",
+				Node:     "nl-1",
+				Protocol: config.ProtoTCP,
+				BindIP:   "127.0.0.1",
+				Ports:    []string{fmt.Sprintf("%d->%s", iranPortNL, nlTCPAddr)},
+			},
+			{
+				Name:     "de-udp",
+				Node:     "de-1",
+				Protocol: config.ProtoUDP,
+				BindIP:   "127.0.0.1",
+				Ports:    []string{fmt.Sprintf("%d->%s", iranPortUDP, deUDPAddr)},
+			},
+			{
+				Name:     "ha-failover",
+				Nodes:    []string{"de-1", "nl-1"},
+				Strategy: config.StrategyFailover,
+				Protocol: config.ProtoTCP,
+				BindIP:   "127.0.0.1",
+				Ports:    []string{fmt.Sprintf("%d->%s", iranPortHA, nlTCPAddr)},
+			},
+		},
+	}
+	hubCfg.ApplyDefaults()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	h3, err := hub.New(hubCfg, "", "test")
+	if err != nil {
+		t.Fatalf("hub.New: %v", err)
+	}
+	hubErrCh := make(chan error, 1)
+	go func() {
+		hubErrCh <- h3.Serve(ctx)
+	}()
+
+	// Wait briefly for Hub listener to bind
+	time.Sleep(150 * time.Millisecond)
+
+	// Start Foreign Node 1 (de-1) with cert pinning!
+	deCtx, deCancel := context.WithCancel(ctx)
+	defer deCancel()
+	deCfg := &config.Config{
+		Mode:      config.ModeNode,
+		NodeID:    "de-1",
+		HubAddr:   hubAddr,
+		Transport: tr,
+		WSPath:    "/secret/ws",
+		Token:     token,
+		PoolSize:  2,
+		TLS: config.TLSConfig{
+			SNI:     "edge.example.com",
+			CertPin: h3.CertPin(),
+		},
+		ReconnectMin: config.Duration{Duration: 200 * time.Millisecond},
+		ReconnectMax: config.Duration{Duration: 1 * time.Second},
+	}
+	deCfg.ApplyDefaults()
+	deNode, err := node.New(deCfg)
+	if err != nil {
+		t.Fatalf("node.New de-1: %v", err)
+	}
+	go func() { _ = deNode.Run(deCtx) }()
+
+	// Start Foreign Node 2 (nl-1) connected to the SAME Iran Hub!
+	nlCtx, nlCancel := context.WithCancel(ctx)
+	defer nlCancel()
+	nlCfg := &config.Config{
+		Mode:      config.ModeNode,
+		NodeID:    "nl-1",
+		HubAddr:   hubAddr,
+		Transport: tr,
+		WSPath:    "/secret/ws",
+		Token:     token,
+		PoolSize:  2,
+		TLS: config.TLSConfig{
+			SNI:     "edge.example.com",
+			CertPin: h3.CertPin(),
+		},
+		ReconnectMin: config.Duration{Duration: 200 * time.Millisecond},
+		ReconnectMax: config.Duration{Duration: 1 * time.Second},
+	}
+	nlCfg.ApplyDefaults()
+	nlNode, err := node.New(nlCfg)
+	if err != nil {
+		t.Fatalf("node.New nl-1: %v", err)
+	}
+	go func() { _ = nlNode.Run(nlCtx) }()
+
+	waitForNodes(t, h3, map[string]int{"de-1": 2, "nl-1": 2}, 10*time.Second)
+
+	// 1. Test TCP forwarding to Foreign 1 (de-1)
+	gotDE := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortDE), "ping-germany")
+	if gotDE != "DE:ping-germany" {
+		t.Fatalf("DE TCP got %q, want %q", gotDE, "DE:ping-germany")
+	}
+
+	// 2. Test TCP forwarding to Foreign 2 (nl-1) through the SAME Iran Hub!
+	gotNL := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortNL), "ping-netherlands")
+	if gotNL != "NL:ping-netherlands" {
+		t.Fatalf("NL TCP got %q, want %q", gotNL, "NL:ping-netherlands")
+	}
+
+	// 3. Test UDP forwarding to Foreign 1 (de-1)
+	gotUDP := udpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortUDP), "udp-payload-42")
+	if gotUDP != "DE-UDP:udp-payload-42" {
+		t.Fatalf("DE UDP got %q, want %q", gotUDP, "DE-UDP:udp-payload-42")
+	}
+
+	// 4. Test Failover: stop de-1 and verify ha-failover routes cleanly through nl-1!
+	deCancel()
+	time.Sleep(300 * time.Millisecond)
+	gotHA := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortHA), "after-failover")
+	if gotHA != "NL:after-failover" {
+		t.Fatalf("HA failover got %q, want %q", gotHA, "NL:after-failover")
+	}
+
+	// 5. Test zero-downtime hot-reload adding a brand-new forwarded port to nl-1!
+	newPort := getFreeTCPPort(t)
+	updatedMappings := []config.PortMapping{
+		{
+			RouteName:  "nl-dynamic",
+			ListenAddr: fmt.Sprintf("127.0.0.1:%d", newPort),
+			TargetAddr: nlTCPAddr,
+			Protocol:   config.ProtoTCP,
+			Nodes:      []string{"nl-1"},
+			Strategy:   config.StrategyFailover,
+		},
+	}
+	if err := h3.ReconcileRoutes(updatedMappings); err != nil {
+		t.Fatalf("ReconcileRoutes: %v", err)
+	}
+	gotDyn := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", newPort), "hot-reloaded")
+	if gotDyn != "NL:hot-reloaded" {
+		t.Fatalf("hot-reload port got %q, want %q", gotDyn, "NL:hot-reloaded")
+	}
+
+	// 6. Test Anti-DPI Decoy HTTP fallback on wss-mux and tls-mux
+	if tr == config.TransportWSS || tr == config.TransportTLS {
+		httpClient := &http.Client{
+			Timeout: 5 * time.Second,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			},
+		}
+		resp, err := httpClient.Get("https://" + hubAddr + "/")
+		if err != nil {
+			t.Fatalf("decoy probe failed on %s: %v", tr, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != 200 || !strings.Contains(string(body), "Decoy OK") {
+			t.Fatalf("unexpected decoy response on %s: status=%d body=%q", tr, resp.StatusCode, string(body))
+		}
+	}
+
+	cancel()
+	select {
+	case err := <-hubErrCh:
+		if err != nil {
+			t.Fatalf("hub.Serve returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("hub did not shut down cleanly within 5s")
+	}
+}

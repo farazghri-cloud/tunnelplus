@@ -1,0 +1,23 @@
+# Binaries
+/tunnelplus
+/tunnelplus.exe
+bin/
+dist/
+
+# Test & coverage
+*.test
+*.out
+coverage.html
+
+# Local configs & certs
+*.crt
+*.key
+*.pem
+hub.yaml
+node.yaml
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

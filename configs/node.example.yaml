@@ -1,0 +1,16 @@
+# Example Foreign Node Configuration (/etc/tunnelplus/config.yaml)
+mode: node
+node_id: "de-1"               # Change for each Foreign server: de-1, nl-1, fi-1, ...
+hub_addr: "YOUR_IRAN_IP:443"
+transport: "wss-mux"          # Must match Iran Hub
+ws_path: "/api/v2/stream"
+token: "REPLACE_WITH_HUB_TOKEN"
+pool_size: 4                  # Parallel encrypted multiplexed connections (1..32)
+udp_timeout: "60s"
+reconnect_min: "1s"
+reconnect_max: "15s"
+
+tls:
+  sni: "www.cloudflare.com"
+  cert_pin: "REPLACE_WITH_HUB_CERT_SHA256_PIN"
+  insecure_skip_verify: false

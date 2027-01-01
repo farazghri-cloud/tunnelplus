@@ -1,0 +1,372 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BIN="/usr/local/bin/tunnelplus"
+CONFIG_FILE="/etc/tunnelplus/config.yaml"
+REPO="farazghri-cloud/tunnelplus"
+INSTALLER_URL="https://raw.githubusercontent.com/${REPO}/main/install.sh"
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m'
+
+if [[ "${EUID}" -ne 0 ]]; then
+    echo -e "${RED}Please run 'tp' as root (sudo tp).${NC}"
+    exit 1
+fi
+
+pause() {
+    echo ""
+    read -rp "Press Enter to return to menu..." _
+}
+
+detect_public_ip() {
+    local ip
+    ip="$(curl -4 -fsSL --max-time 4 https://api.ipify.org 2>/dev/null || curl -4 -fsSL --max-time 4 https://ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}')"
+    echo "${ip:-YOUR_IRAN_IP}"
+}
+
+current_mode() {
+    if [[ -f "${CONFIG_FILE}" ]]; then
+        awk '/^mode:/ {print $2; exit}' "${CONFIG_FILE}" | tr -d '"'
+    else
+        echo "not-configured"
+    fi
+}
+
+service_state() {
+    if systemctl is-active --quiet tunnelplus 2>/dev/null; then
+        echo -e "${GREEN}RUNNING${NC}"
+    else
+        echo -e "${RED}STOPPED${NC}"
+    fi
+}
+
+choose_transport() {
+    echo -e "\nSelect Tunnel Transport Protocol:" >&2
+    echo -e "  ${GREEN}1)${NC} wss-mux  — WebSocket over TLS 1.3 + Yamux + Decoy HTTP ${YELLOW}(Recommended / Anti-DPI)${NC}" >&2
+    echo -e "  ${GREEN}2)${NC} tls-mux  — Raw TLS 1.3 + Yamux + Decoy HTTP ${YELLOW}(Lowest TCP Overhead)${NC}" >&2
+    echo -e "  ${GREEN}3)${NC} quic     — QUIC / HTTP3 UDP Native Multiplexing ${YELLOW}(Zero Head-of-Line Blocking)${NC}" >&2
+    local choice
+    read -rp "Choice [1-3, default 1]: " choice
+    case "${choice:-1}" in
+        1) echo "wss-mux" ;;
+        2) echo "tls-mux" ;;
+        3) echo "quic" ;;
+        *) echo "wss-mux" ;;
+    esac
+}
+
+setup_iran_hub() {
+    clear
+    echo -e "${CYAN}${BOLD}=== Setup Iran Server (Hub) ===${NC}"
+    local transport listen_port sni ws_path pub_ip
+
+    transport="$(choose_transport)"
+    read -rp "Tunnel listen port on Iran server [default 443]: " listen_port
+    listen_port="${listen_port:-443}"
+
+    read -rp "TLS SNI camouflage hostname [default www.cloudflare.com]: " sni
+    sni="${sni:-www.cloudflare.com}"
+
+    ws_path="/api/v2/stream"
+    if [[ "${transport}" == "wss-mux" ]]; then
+        read -rp "Secret WebSocket path [default /api/v2/stream]: " ws_path
+        ws_path="${ws_path:-/api/v2/stream}"
+    fi
+
+    pub_ip="$(detect_public_ip)"
+    read -rp "Iran server public IP or domain [detected: ${pub_ip}]: " input_ip
+    pub_ip="${input_ip:-${pub_ip}}"
+
+    "${BIN}" init-hub \
+        -c "${CONFIG_FILE}" \
+        --listen "0.0.0.0:${listen_port}" \
+        --transport "${transport}" \
+        --ws-path "${ws_path}" \
+        --sni "${sni}" \
+        --public-ip "${pub_ip}"
+
+    systemctl enable --now tunnelplus
+    systemctl restart tunnelplus
+    sleep 1
+    if systemctl is-active --quiet tunnelplus; then
+        echo -e "\n${GREEN}[OK] Iran Hub is running on 0.0.0.0:${listen_port} (${transport})!${NC}"
+        echo -e "${YELLOW}Next step:${NC} Copy the ONE-LINE command above onto each Foreign server (use a unique --id per server like de-1, nl-1, fi-1), then add Port Forwarding rules from option 3."
+    else
+        echo -e "\n${RED}[ERROR] Hub failed to start! Logs:${NC}"
+        journalctl -u tunnelplus -n 20 --no-pager
+    fi
+    pause
+}
+
+setup_foreign_node() {
+    clear
+    echo -e "${CYAN}${BOLD}=== Setup Foreign Server (Node) ===${NC}"
+    local node_id hub_addr transport ws_path token pin sni pool
+
+    read -rp "Unique Foreign Server ID (e.g. de-1, nl-1, fi-1) [default de-1]: " node_id
+    node_id="${node_id:-de-1}"
+
+    read -rp "Iran Hub Address (IRAN_IP:PORT, e.g. 1.2.3.4:443): " hub_addr
+    if [[ -z "${hub_addr}" ]]; then
+        echo -e "${RED}Hub address is required!${NC}"
+        pause
+        return
+    fi
+
+    transport="$(choose_transport)"
+    ws_path="/api/v2/stream"
+    if [[ "${transport}" == "wss-mux" ]]; then
+        read -rp "WebSocket path (must match Hub) [default /api/v2/stream]: " ws_path
+        ws_path="${ws_path:-/api/v2/stream}"
+    fi
+
+    read -rp "Shared Secret Token (from Iran Hub): " token
+    if [[ -z "${token}" ]]; then
+        echo -e "${RED}Token is required!${NC}"
+        pause
+        return
+    fi
+
+    read -rp "Hub TLS Cert SHA-256 Pin (recommended, leave blank to skip pinning): " pin
+    read -rp "TLS SNI (must match Hub) [default www.cloudflare.com]: " sni
+    sni="${sni:-www.cloudflare.com}"
+    read -rp "Connection Pool Size (parallel channels, 1-32) [default 4]: " pool
+    pool="${pool:-4}"
+
+    local cmd=(
+        "${BIN}" init-node
+        -c "${CONFIG_FILE}"
+        --id "${node_id}"
+        --hub "${hub_addr}"
+        --transport "${transport}"
+        --ws-path "${ws_path}"
+        --token "${token}"
+        --sni "${sni}"
+        --pool "${pool}"
+    )
+    if [[ -n "${pin}" ]]; then
+        cmd+=(--pin "${pin}")
+    fi
+
+    "${cmd[@]}"
+    systemctl enable --now tunnelplus
+    systemctl restart tunnelplus
+    sleep 1
+    if systemctl is-active --quiet tunnelplus; then
+        echo -e "\n${GREEN}[OK] Foreign Node '${node_id}' is running and connecting to ${hub_addr}!${NC}"
+    else
+        echo -e "\n${RED}[ERROR] Node failed to start! Logs:${NC}"
+        journalctl -u tunnelplus -n 20 --no-pager
+    fi
+    pause
+}
+
+add_route_menu() {
+    clear
+    echo -e "${CYAN}${BOLD}=== Add / Update Port Forwarding Rule (Iran Hub) ===${NC}"
+    if [[ "$(current_mode)" != "hub" ]]; then
+        echo -e "${RED}This server is not configured as an Iran Hub.${NC}"
+        pause
+        return
+    fi
+
+    echo -e "${YELLOW}Examples:${NC}"
+    echo "  • Single port:           2053"
+    echo "  • Multiple ports:        80,443,2053,2083,8443"
+    echo "  • Port remapping:        8443->443  (Iran :8443 -> Foreign :443)"
+    echo "  • Custom target host:    8443->10.0.0.5:443"
+    echo "  • Port range:            20000-20020"
+    echo "  • Multiple Foreign HA:   nodes = de-1,nl-1  with strategy = failover | least-rtt | round-robin"
+    echo ""
+
+    local name nodes strategy proto ports bind_ip
+    read -rp "Route Name (e.g. germany-vless): " name
+    read -rp "Target Foreign Node ID(s) comma-separated (e.g. de-1 or de-1,nl-1): " nodes
+
+    strategy="failover"
+    if [[ "${nodes}" == *","* ]]; then
+        echo "Multi-node balancing strategy:"
+        echo "  1) failover     (priority order, auto-switch if primary fails)"
+        echo "  2) least-rtt    (lowest latency healthy foreign server)"
+        echo "  3) round-robin  (load balance across healthy foreign servers)"
+        local sc
+        read -rp "Choice [1-3, default 1]: " sc
+        case "${sc:-1}" in
+            1) strategy="failover" ;;
+            2) strategy="least-rtt" ;;
+            3) strategy="round-robin" ;;
+            *) strategy="failover" ;;
+        esac
+    fi
+
+    echo "Protocol:"
+    echo "  1) both  (TCP + UDP — Recommended)"
+    echo "  2) tcp   (TCP only)"
+    echo "  3) udp   (UDP only)"
+    local pc
+    read -rp "Choice [1-3, default 1]: " pc
+    case "${pc:-1}" in
+        1) proto="both" ;;
+        2) proto="tcp" ;;
+        3) proto="udp" ;;
+        *) proto="both" ;;
+    esac
+
+    read -rp "Ports (comma-separated, e.g. 2053,2083,8443->443): " ports
+    read -rp "Listen Bind IP [default 0.0.0.0]: " bind_ip
+    bind_ip="${bind_ip:-0.0.0.0}"
+
+    "${BIN}" route add \
+        -c "${CONFIG_FILE}" \
+        --name "${name}" \
+        --nodes "${nodes}" \
+        --strategy "${strategy}" \
+        --proto "${proto}" \
+        --bind "${bind_ip}" \
+        --ports "${ports}"
+
+    pause
+}
+
+remove_route_menu() {
+    clear
+    echo -e "${CYAN}${BOLD}=== Remove Port Forwarding Rule ===${NC}"
+    if [[ "$(current_mode)" != "hub" ]]; then
+        echo -e "${RED}This server is not configured as an Iran Hub.${NC}"
+        pause
+        return
+    fi
+    "${BIN}" route list -c "${CONFIG_FILE}"
+    echo ""
+    local name
+    read -rp "Enter Route Name to remove (blank to cancel): " name
+    if [[ -n "${name}" ]]; then
+        "${BIN}" route remove -c "${CONFIG_FILE}" --name "${name}"
+    fi
+    pause
+}
+
+show_join_cmd_menu() {
+    clear
+    echo -e "${CYAN}${BOLD}=== Foreign Server One-Line Join Command ===${NC}"
+    if [[ "$(current_mode)" != "hub" ]]; then
+        echo -e "${RED}This server is not configured as an Iran Hub.${NC}"
+        pause
+        return
+    fi
+    local pub_ip node_id pool
+    pub_ip="$(detect_public_ip)"
+    read -rp "Iran Server Public IP/Domain [${pub_ip}]: " input_ip
+    pub_ip="${input_ip:-${pub_ip}}"
+    read -rp "Foreign Server Node ID (e.g. de-1, nl-1, fi-1) [default de-1]: " node_id
+    node_id="${node_id:-de-1}"
+    read -rp "Connection Pool Size [default 4]: " pool
+    pool="${pool:-4}"
+
+    echo -e "\n${GREEN}Run this single command on your Foreign Ubuntu server (${node_id}):${NC}\n"
+    "${BIN}" join-cmd -c "${CONFIG_FILE}" --public-ip "${pub_ip}" --id "${node_id}" --pool "${pool}"
+    echo ""
+    pause
+}
+
+optimize_bbr_menu() {
+    clear
+    echo -e "${CYAN}${BOLD}=== Ubuntu Kernel & BBR Network Optimization ===${NC}"
+    cat > /etc/sysctl.d/99-tunnelplus.conf <<'EOF'
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+net.core.rmem_max = 33554432
+net.core.wmem_max = 33554432
+net.ipv4.tcp_rmem = 4096 87380 33554432
+net.ipv4.tcp_wmem = 4096 65536 33554432
+net.core.netdev_max_backlog = 16384
+net.core.somaxconn = 16384
+net.ipv4.tcp_fastopen = 3
+net.ipv4.tcp_mtu_probing = 1
+net.ipv4.tcp_slow_start_after_idle = 0
+fs.file-max = 1048576
+EOF
+    sysctl --system >/dev/null 2>&1 || true
+    echo -e "${GREEN}[OK] BBR & high-throughput sysctl settings applied!${NC}"
+    echo -n "Active Congestion Control: "
+    sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true
+    pause
+}
+
+service_menu() {
+    clear
+    echo -e "${CYAN}${BOLD}=== Service Controls ===${NC}"
+    echo "  1) Start TunnelPlus"
+    echo "  2) Stop TunnelPlus"
+    echo "  3) Restart TunnelPlus"
+    echo "  4) Hot-Reload Routes (Hub)"
+    echo "  5) View Live Logs (Ctrl+C to exit)"
+    echo "  6) View Config File"
+    echo "  0) Back"
+    local c
+    read -rp "Choice: " c
+    case "${c}" in
+        1) systemctl start tunnelplus && echo -e "${GREEN}Started.${NC}"; pause ;;
+        2) systemctl stop tunnelplus && echo -e "${YELLOW}Stopped.${NC}"; pause ;;
+        3) systemctl restart tunnelplus && echo -e "${GREEN}Restarted.${NC}"; pause ;;
+        4) "${BIN}" reload || true; pause ;;
+        5) journalctl -u tunnelplus -f -n 50 || true ;;
+        6) cat "${CONFIG_FILE}" 2>/dev/null || echo "No config yet."; pause ;;
+        *) ;;
+    esac
+}
+
+while true; do
+    clear
+    MODE="$(current_mode)"
+    VER="$("${BIN}" version 2>/dev/null || echo "unknown")"
+    echo -e "${CYAN}${BOLD}╔══════════════════════════════════════════════════════════╗${NC}"
+    echo -e "${CYAN}${BOLD}║              TunnelPlus — Advanced Manager               ║${NC}"
+    echo -e "${CYAN}${BOLD}╚══════════════════════════════════════════════════════════╝${NC}"
+    echo -e "  Version : ${BOLD}${VER}${NC}"
+    echo -e "  Mode    : ${YELLOW}${MODE}${NC}   |   Service : $(service_state)"
+    echo -e "────────────────────────────────────────────────────────────"
+    echo -e "  ${GREEN}1)${NC} Setup Iran Server (Hub — Accepts 1 or N Foreign Servers)"
+    echo -e "  ${GREEN}2)${NC} Setup Foreign Server (Node — Connects to Iran Hub)"
+    echo -e "────────────────────────────────────────────────────────────"
+    echo -e "  ${BLUE}3)${NC} Add / Update Port Forwarding Rule (Single / Multi / Range)"
+    echo -e "  ${BLUE}4)${NC} List Port Forwarding Rules"
+    echo -e "  ${BLUE}5)${NC} Remove Port Forwarding Rule"
+    echo -e "  ${BLUE}6)${NC} Live Status Dashboard (Connected Nodes, RTT, Ports, Traffic)"
+    echo -e "  ${BLUE}7)${NC} Print One-Line Join Command for a Foreign Server"
+    echo -e "────────────────────────────────────────────────────────────"
+    echo -e "  ${YELLOW}8)${NC} Optimize Ubuntu Kernel (BBR + High-Speed Sysctl)"
+    echo -e "  ${YELLOW}9)${NC} Service Controls & Live Logs"
+    echo -e "  ${YELLOW}10)${NC} Update TunnelPlus to Latest Release"
+    echo -e "  ${RED}11)${NC} Uninstall TunnelPlus"
+    echo -e "  ${NC}0)${NC} Exit"
+    echo -e "────────────────────────────────────────────────────────────"
+    read -rp "Select an option [0-11]: " choice
+
+    case "${choice}" in
+        1) setup_iran_hub ;;
+        2) setup_foreign_node ;;
+        3) add_route_menu ;;
+        4) clear; "${BIN}" route list -c "${CONFIG_FILE}" || true; pause ;;
+        5) remove_route_menu ;;
+        6) clear; "${BIN}" status || true; pause ;;
+        7) show_join_cmd_menu ;;
+        8) optimize_bbr_menu ;;
+        9) service_menu ;;
+        10) bash <(curl -fsSL "${INSTALLER_URL}") --no-menu --skip-bbr; systemctl restart tunnelplus 2>/dev/null || true; pause ;;
+        11)
+            read -rp "Are you sure you want to uninstall TunnelPlus? [y/N]: " ans
+            if [[ "${ans,,}" == "y" ]]; then
+                bash <(curl -fsSL "${INSTALLER_URL}") --uninstall
+            fi
+            ;;
+        0) exit 0 ;;
+        *) echo -e "${RED}Invalid choice.${NC}"; sleep 1 ;;
+    esac
+done

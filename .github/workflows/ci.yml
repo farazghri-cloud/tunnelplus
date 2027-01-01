@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Validate shell scripts
+        run: |
+          bash -n install.sh
+          bash -n scripts/tp-menu.sh
+
+      - name: Resolve modules
+        run: go mod tidy
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Run unit & multi-node E2E integration tests (with race detector)
+        run: go test -race -v -timeout 120s ./...
+
+      - name: Cross-compile static Linux binaries (amd64 & arm64)
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=ci -X main.commit=${GITHUB_SHA::7}" -o dist/tunnelplus-linux-amd64 ./cmd/tunnelplus
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=ci -X main.commit=${GITHUB_SHA::7}" -o dist/tunnelplus-linux-arm64 ./cmd/tunnelplus
+          ./dist/tunnelplus-linux-amd64 version

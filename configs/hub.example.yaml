@@ -1,0 +1,50 @@
+# Example Iran Hub Configuration (/etc/tunnelplus/config.yaml)
+mode: hub
+listen: "0.0.0.0:443"
+transport: "wss-mux"          # wss-mux (anti-DPI) | tls-mux | quic
+ws_path: "/api/v2/stream"
+token: "REPLACE_WITH_64_CHAR_HEX_TOKEN"
+admin_api: "127.0.0.1:9099"
+udp_timeout: "60s"
+ping_interval: "10s"
+
+tls:
+  cert_file: "/etc/tunnelplus/certs/server.crt"
+  key_file: "/etc/tunnelplus/certs/server.key"
+  auto_cert: true
+  sni: "www.cloudflare.com"
+
+decoy:
+  enabled: true
+  status_code: 200
+  body: "<!doctype html><html><head><title>Service Online</title></head><body><h1>200 OK</h1></body></html>"
+
+# Optional allowlist of Foreign Node IDs (empty = allow any node with valid token)
+allowed_nodes: []
+
+# Forward single ports, multiple ports, remapped ports, or port ranges
+# to one or multiple Foreign servers connected to this single Iran Hub!
+routes:
+  - name: "germany-main"
+    node: "de-1"
+    protocol: "both"          # tcp | udp | both
+    ports:
+      - "2053"
+      - "2083"
+      - "8443->443"
+
+  - name: "netherlands-panel"
+    node: "nl-1"
+    protocol: "tcp"
+    ports:
+      - "2087"
+      - "2096"
+      - "30000-30005"
+
+  # Multi-Foreign High-Availability Failover / Load Balancing
+  - name: "ha-gateway"
+    nodes: ["de-1", "nl-1", "fi-1"]
+    strategy: "failover"      # failover | least-rtt | round-robin
+    protocol: "both"
+    ports:
+      - "8080->80"

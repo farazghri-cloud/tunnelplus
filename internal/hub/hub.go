@@ -12,6 +12,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -45,6 +46,8 @@ type NodeStatus struct {
 	NodeID        string  `json:"node_id"`
 	RemoteIP      string  `json:"remote_ip"`
 	Sessions      int     `json:"sessions"`
+	TargetPool    int     `json:"target_pool,omitempty"`
+	AutoPool      bool    `json:"auto_pool,omitempty"`
 	RTTMs         float64 `json:"rtt_ms"`
 	ActiveStreams int64   `json:"active_streams"`
 	BytesTX       int64   `json:"bytes_tx"`
@@ -66,6 +69,7 @@ type pooledSession struct {
 	sess        transport.MuxSession
 	active      atomic.Int64
 	failedPings atomic.Int32
+	draining    atomic.Bool
 }
 
 type nodeEntry struct {
@@ -116,8 +120,8 @@ func (n *nodeEntry) healthySessionCount() int {
 	return len(n.sessions)
 }
 
-// pickSession selects the healthy pooled session with the fewest active streams (least-loaded),
-// using round-robin starting offset to break ties evenly across all channels.
+// pickSession selects the healthy non-draining pooled session with the fewest active streams
+// (least-loaded), using round-robin starting offset to break ties evenly across all channels.
 func (n *nodeEntry) pickSession() *pooledSession {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -128,17 +132,37 @@ func (n *nodeEntry) pickSession() *pooledSession {
 	}
 	start := int(n.rrIdx % uint64(total))
 	n.rrIdx++
-	best := n.sessions[start]
-	bestLoad := best.active.Load()
-	for i := 1; i < total; i++ {
+
+	var best *pooledSession
+	var bestLoad int64
+	var fallback *pooledSession
+	var fallbackLoad int64
+
+	for i := 0; i < total; i++ {
 		cand := n.sessions[(start+i)%total]
 		load := cand.active.Load()
-		if load < bestLoad {
+		if cand.draining.Load() {
+			if fallback == nil || load < fallbackLoad {
+				fallback = cand
+				fallbackLoad = load
+			}
+			continue
+		}
+		if best == nil || load < bestLoad {
 			best = cand
 			bestLoad = load
 		}
 	}
-	return best
+	if best != nil {
+		return best
+	}
+	return fallback
+}
+
+func (n *nodeEntry) getRTT() float64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.rttMs
 }
 
 func (n *nodeEntry) removeSession(target *pooledSession) {
@@ -191,9 +215,88 @@ type activeListener struct {
 	closer  io.Closer
 }
 
-type activePeer struct {
-	sig    string
+type peerSlotHandle struct {
+	slot   uint16
 	cancel context.CancelFunc
+	ps     atomic.Pointer[pooledSession]
+}
+
+type activePeer struct {
+	connSig    string // connection identity (addr/transport/token/tls) — unchanged on pool-only updates!
+	peer       config.PeerConfig
+	isDirect   bool
+	ctx        context.Context
+	cancel     context.CancelFunc
+	minBackoff time.Duration
+	maxBackoff time.Duration
+	dialCfg    config.Config
+
+	mu         sync.Mutex
+	autoPool   bool
+	manualPool int
+	targetPool int
+	slots      map[uint16]*peerSlotHandle
+}
+
+// ComputeAutoPoolTarget calculates the optimal number of pooled connections/standby slots
+// dynamically from live active streams, RTT latency, transport architecture, and server CPU count.
+func ComputeAutoPoolTarget(isDirect bool, streams int64, rttMs float64, numCPU int) int {
+	if numCPU < 1 {
+		numCPU = 1
+	}
+	hwCap := numCPU * 12
+	if hwCap < 16 {
+		hwCap = 16
+	}
+	if hwCap > 48 {
+		hwCap = 48
+	}
+
+	var target int
+	if isDirect {
+		// 1-to-1 Direct transports: Pool = hot pre-warmed standby slots ready for 0ms pickup
+		switch {
+		case streams <= 100:
+			target = 6
+		case streams <= 400:
+			target = 10
+		case streams <= 900:
+			target = 16
+		case streams <= 1600:
+			target = 22
+		default:
+			target = 32
+		}
+	} else {
+		// Muxed transports: keep ~60-80 streams per channel to avoid HoL blocking & bufferbloat
+		switch {
+		case streams <= 100:
+			target = 4
+		case streams <= 300:
+			target = 8
+		case streams <= 600:
+			target = 12
+		case streams <= 1000:
+			target = 16
+		case streams <= 1600:
+			target = 24
+		case streams <= 2500:
+			target = 32
+		default:
+			target = 48
+		}
+		if streams > 50 && rttMs > 280 {
+			target += 4
+		}
+	}
+
+	if target > hwCap {
+		target = hwCap
+	}
+	if target < 2 {
+		target = 2
+	}
+	return target
 }
 
 // Hub is the Iran-side tunnel server accepting 1..N Foreign Nodes (reverse mode)
@@ -411,6 +514,7 @@ func (h *Hub) ReloadFromDisk() (int, error) {
 }
 
 // ReconcilePeers starts, updates, or stops outbound direct-mode Foreign peer dialers with zero downtime.
+// Pool-only changes (Manual <-> Auto or PoolSize updates) are applied in-place without dropping users!
 func (h *Hub) ReconcilePeers(peers []config.PeerConfig) {
 	h.peersMu.Lock()
 	defer h.peersMu.Unlock()
@@ -429,18 +533,19 @@ func (h *Hub) ReconcilePeers(peers []config.PeerConfig) {
 	}
 
 	for id, p := range desired {
-		sig := fmt.Sprintf("%s|%s|%s|%s|%d|%s|%s|%v",
-			p.Addr, p.Transport, p.WSPath, p.Token, p.PoolSize, p.TLS.SNI, p.TLS.CertPin, p.TLS.InsecureSkipVerify)
+		connSig := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%v",
+			p.Addr, p.Transport, p.WSPath, p.Token, p.TLS.SNI, p.TLS.CertPin, p.TLS.InsecureSkipVerify)
 		if existing, exists := h.peers[id]; exists {
-			if existing.sig == sig {
+			if existing.connSig == connSig {
+				// Connection parameters unchanged — apply any Auto/Manual pool policy change live with zero downtime!
+				existing.updatePoolPolicy(h, p.AutoPool, p.PoolSize)
 				continue
 			}
 			existing.cancel()
 			delete(h.peers, id)
 		}
-		pCtx, pCancel := context.WithCancel(h.runCtx)
-		h.peers[id] = &activePeer{sig: sig, cancel: pCancel}
-		h.startDirectPeer(pCtx, p)
+		ap := h.startDirectPeer(p, connSig)
+		h.peers[id] = ap
 	}
 }
 
@@ -453,11 +558,7 @@ func (h *Hub) stopAllPeers() {
 	}
 }
 
-func (h *Hub) startDirectPeer(ctx context.Context, p config.PeerConfig) {
-	poolSize := p.PoolSize
-	if poolSize <= 0 {
-		poolSize = 4
-	}
+func (h *Hub) startDirectPeer(p config.PeerConfig, connSig string) *activePeer {
 	h.cfgMu.RLock()
 	minBackoff := h.cfg.ReconnectMin.Duration
 	maxBackoff := h.cfg.ReconnectMax.Duration
@@ -469,90 +570,310 @@ func (h *Hub) startDirectPeer(ctx context.Context, p config.PeerConfig) {
 		maxBackoff = 15 * time.Second
 	}
 
-	dialCfg := &config.Config{
+	isDirect := config.IsDirectPoolTransport(p.Transport)
+	initialTarget := p.PoolSize
+	if p.AutoPool {
+		initialTarget = ComputeAutoPoolTarget(isDirect, 0, 0, runtime.NumCPU())
+	} else if initialTarget <= 0 {
+		initialTarget = 8
+	}
+
+	dialCfg := config.Config{
 		Mode:      config.ModeNode,
 		NodeID:    p.NodeID,
 		HubAddr:   p.Addr,
 		Transport: p.Transport,
 		WSPath:    p.WSPath,
 		Token:     p.Token,
-		PoolSize:  poolSize,
+		PoolSize:  initialTarget,
 		TLS:       p.TLS,
 	}
 	if dialCfg.TLS.CertPin == "" {
 		dialCfg.TLS.InsecureSkipVerify = true
 	}
 
-	log.Printf("[hub] starting direct outbound peer %q -> %s (transport=%s, pool=%d)",
-		p.NodeID, p.Addr, p.Transport, poolSize)
-
-	for slot := 0; slot < poolSize; slot++ {
-		go func(poolSlot uint16) {
-			if poolSlot > 0 {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(time.Duration(poolSlot) * 150 * time.Millisecond):
-				}
-			}
-			backoff := minBackoff
-			for {
-				if ctx.Err() != nil {
-					return
-				}
-				sess, err := transport.Dial(ctx, dialCfg, poolSlot)
-				if err != nil {
-					if ctx.Err() != nil {
-						return
-					}
-					log.Printf("[hub/direct/%s] slot #%d dial %s failed: %v (retry in %s)",
-						p.NodeID, poolSlot, p.Addr, err, backoff)
-					jitter := time.Duration(rand.Int63n(int64(backoff/4 + 1)))
-					t := time.NewTimer(backoff + jitter)
-					select {
-					case <-ctx.Done():
-						t.Stop()
-						return
-					case <-t.C:
-					}
-					backoff *= 2
-					if backoff > maxBackoff {
-						backoff = maxBackoff
-					}
-					continue
-				}
-
-				backoff = minBackoff
-				h.onAcceptedSession(transport.AcceptedSession{
-					Info: protocol.HandshakeInfo{
-						NodeID:   p.NodeID,
-						PoolSlot: poolSlot,
-						SentAt:   time.Now(),
-					},
-					Session: sess,
-				})
-
-				select {
-				case <-ctx.Done():
-					_ = sess.Close()
-					return
-				case <-sess.Done():
-					_ = sess.Close()
-					if ctx.Err() != nil {
-						return
-					}
-					log.Printf("[hub/direct/%s] slot #%d disconnected, reconnecting...", p.NodeID, poolSlot)
-					t := time.NewTimer(minBackoff)
-					select {
-					case <-ctx.Done():
-						t.Stop()
-						return
-					case <-t.C:
-					}
-				}
-			}
-		}(uint16(slot))
+	pCtx, pCancel := context.WithCancel(h.runCtx)
+	ap := &activePeer{
+		connSig:    connSig,
+		peer:       p,
+		isDirect:   isDirect,
+		ctx:        pCtx,
+		cancel:     pCancel,
+		minBackoff: minBackoff,
+		maxBackoff: maxBackoff,
+		dialCfg:    dialCfg,
+		autoPool:   p.AutoPool,
+		manualPool: p.PoolSize,
+		targetPool: initialTarget,
+		slots:      make(map[uint16]*peerSlotHandle),
 	}
+
+	modeStr := fmt.Sprintf("manual=%d", initialTarget)
+	if p.AutoPool {
+		modeStr = fmt.Sprintf("auto(start=%d)", initialTarget)
+	}
+	log.Printf("[hub] starting direct outbound peer %q -> %s (transport=%s, pool=%s)",
+		p.NodeID, p.Addr, p.Transport, modeStr)
+
+	ap.mu.Lock()
+	ap.scaleToLocked(h, initialTarget, true)
+	ap.mu.Unlock()
+
+	go ap.autoScaleLoop(h)
+	return ap
+}
+
+func (ap *activePeer) updatePoolPolicy(h *Hub, autoPool bool, manualPool int) {
+	ap.mu.Lock()
+	defer ap.mu.Unlock()
+	if ap.autoPool == autoPool && (autoPool || ap.manualPool == manualPool) {
+		return
+	}
+	ap.autoPool = autoPool
+	ap.manualPool = manualPool
+
+	var target int
+	if autoPool {
+		streams, rtt := h.getNodeMetrics(ap.peer.NodeID)
+		target = ComputeAutoPoolTarget(ap.isDirect, streams, rtt, runtime.NumCPU())
+		log.Printf("[hub/auto-pool/%s] enabled AUTO mode (current=%d -> target=%d, streams=%d)",
+			ap.peer.NodeID, len(ap.slots), target, streams)
+	} else {
+		target = manualPool
+		if target <= 0 {
+			target = 8
+		}
+		log.Printf("[hub/pool/%s] switched to MANUAL mode (current=%d -> target=%d)",
+			ap.peer.NodeID, len(ap.slots), target)
+	}
+	ap.scaleToLocked(h, target, false)
+}
+
+func (ap *activePeer) poolSnapshot() (target int, auto bool) {
+	ap.mu.Lock()
+	defer ap.mu.Unlock()
+	return ap.targetPool, ap.autoPool
+}
+
+func (ap *activePeer) autoScaleLoop(h *Hub) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+
+	lowTicks := 0
+	for {
+		select {
+		case <-ap.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		ap.mu.Lock()
+		if !ap.autoPool {
+			lowTicks = 0
+			ap.mu.Unlock()
+			continue
+		}
+		cur := len(ap.slots)
+		streams, rtt := h.getNodeMetrics(ap.peer.NodeID)
+		desired := ComputeAutoPoolTarget(ap.isDirect, streams, rtt, runtime.NumCPU())
+
+		if desired > cur {
+			lowTicks = 0
+			step := desired - cur
+			if step > 6 {
+				step = 6 // smooth ramp-up (max +6 slots per 5s tick)
+			}
+			next := cur + step
+			ap.scaleToLocked(h, next, false)
+			log.Printf("[hub/auto-pool/%s] scaled UP %d -> %d (streams=%d, rtt=%.1fms)",
+				ap.peer.NodeID, cur, next, streams, rtt)
+		} else if desired < cur {
+			lowTicks++
+			// Wait 60s (12 ticks) of sustained lower load before scaling down (anti-flapping hysteresis)
+			if lowTicks >= 12 {
+				step := cur - desired
+				if step > 2 {
+					step = 2
+				}
+				next := cur - step
+				ap.scaleToLocked(h, next, false)
+				lowTicks = 6 // pace subsequent scale-downs every 30s
+				log.Printf("[hub/auto-pool/%s] scaled DOWN %d -> %d gracefully (streams=%d, rtt=%.1fms)",
+					ap.peer.NodeID, cur, next, streams, rtt)
+			}
+		} else {
+			lowTicks = 0
+		}
+		ap.mu.Unlock()
+	}
+}
+
+func (ap *activePeer) scaleToLocked(h *Hub, target int, staggerInitial bool) {
+	if target < 1 {
+		target = 1
+	}
+	if target > 64 {
+		target = 64
+	}
+	ap.targetPool = target
+
+	// Scale UP: allocate lowest unused slot IDs [0..63]
+	added := 0
+	for len(ap.slots) < target {
+		var slot uint16
+		for s := uint16(0); s < 64; s++ {
+			if _, used := ap.slots[s]; !used {
+				slot = s
+				break
+			}
+		}
+		sCtx, sCancel := context.WithCancel(ap.ctx)
+		handle := &peerSlotHandle{slot: slot, cancel: sCancel}
+		ap.slots[slot] = handle
+
+		var delay time.Duration
+		if staggerInitial {
+			delay = time.Duration(slot) * 120 * time.Millisecond
+		} else if added > 0 {
+			delay = time.Duration(added) * 100 * time.Millisecond
+		}
+		added++
+		go ap.runSlotWorker(h, sCtx, handle, delay)
+	}
+
+	// Scale DOWN gracefully: pick the slot with the fewest active streams, mark draining,
+	// and wait for active streams to finish naturally before closing!
+	for len(ap.slots) > target {
+		var victim *peerSlotHandle
+		var victimLoad int64 = 1<<62 - 1
+		for _, handle := range ap.slots {
+			var load int64
+			if ps := handle.ps.Load(); ps != nil {
+				load = ps.active.Load()
+			}
+			if victim == nil || load < victimLoad || (load == victimLoad && handle.slot > victim.slot) {
+				victim = handle
+				victimLoad = load
+			}
+		}
+		if victim == nil {
+			break
+		}
+		delete(ap.slots, victim.slot)
+		go ap.drainAndCancelSlot(victim)
+	}
+}
+
+func (ap *activePeer) drainAndCancelSlot(handle *peerSlotHandle) {
+	ps := handle.ps.Load()
+	if ps != nil {
+		ps.draining.Store(true)
+	}
+	// For 1-to-1 direct transports, existing user connections live on their own sockets,
+	// so cancelling the standby slot worker immediately drops zero users!
+	if ap.isDirect || ps == nil {
+		handle.cancel()
+		return
+	}
+	// For muxed transports, wait up to 60s for active streams on this channel to finish cleanly.
+	deadline := time.Now().Add(60 * time.Second)
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for time.Now().Before(deadline) {
+		if ps.active.Load() <= 0 || ps.sess.IsClosed() {
+			break
+		}
+		select {
+		case <-ap.ctx.Done():
+			handle.cancel()
+			return
+		case <-ticker.C:
+		}
+	}
+	handle.cancel()
+}
+
+func (ap *activePeer) runSlotWorker(h *Hub, ctx context.Context, handle *peerSlotHandle, initialDelay time.Duration) {
+	if initialDelay > 0 {
+		t := time.NewTimer(initialDelay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
+
+	dialCfg := ap.dialCfg
+	backoff := ap.minBackoff
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		sess, err := transport.Dial(ctx, &dialCfg, handle.slot)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("[hub/direct/%s] slot #%d dial %s failed: %v (retry in %s)",
+				ap.peer.NodeID, handle.slot, ap.peer.Addr, err, backoff)
+			jitter := time.Duration(rand.Int63n(int64(backoff/4 + 1)))
+			t := time.NewTimer(backoff + jitter)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			backoff *= 2
+			if backoff > ap.maxBackoff {
+				backoff = ap.maxBackoff
+			}
+			continue
+		}
+
+		backoff = ap.minBackoff
+		ps := h.registerSession(transport.AcceptedSession{
+			Info: protocol.HandshakeInfo{
+				NodeID:   ap.peer.NodeID,
+				PoolSlot: handle.slot,
+				SentAt:   time.Now(),
+			},
+			Session: sess,
+		})
+		handle.ps.Store(ps)
+
+		select {
+		case <-ctx.Done():
+			handle.ps.Store(nil)
+			_ = sess.Close()
+			return
+		case <-sess.Done():
+			handle.ps.Store(nil)
+			_ = sess.Close()
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("[hub/direct/%s] slot #%d disconnected, reconnecting...", ap.peer.NodeID, handle.slot)
+			t := time.NewTimer(ap.minBackoff)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+		}
+	}
+}
+
+func (h *Hub) getNodeMetrics(nodeID string) (streams int64, rttMs float64) {
+	h.nodesMu.RLock()
+	entry := h.nodes[nodeID]
+	h.nodesMu.RUnlock()
+	if entry == nil {
+		return 0, 0
+	}
+	return entry.activeStreams.Load(), entry.getRTT()
 }
 
 // ReconcileRoutes updates active TCP/UDP forwarding listeners without dropping unchanged ones.
@@ -650,6 +971,10 @@ func (h *Hub) startListenerLocked(key string, m config.PortMapping) (*activeList
 }
 
 func (h *Hub) onAcceptedSession(acc transport.AcceptedSession) {
+	_ = h.registerSession(acc)
+}
+
+func (h *Hub) registerSession(acc transport.AcceptedSession) *pooledSession {
 	h.nodesMu.Lock()
 	entry, ok := h.nodes[acc.Info.NodeID]
 	if !ok {
@@ -664,6 +989,7 @@ func (h *Hub) onAcceptedSession(acc transport.AcceptedSession) {
 
 	// Immediately measure initial RTT
 	go h.pingSession(h.runCtx, entry, ps)
+	return ps
 }
 
 func (h *Hub) pingLoop(ctx context.Context) {
@@ -1076,10 +1402,28 @@ func (h *Hub) Snapshot() StatusSnapshot {
 	}
 	h.cfgMu.RUnlock()
 
+	h.peersMu.Lock()
+	peerTargets := make(map[string]struct {
+		target int
+		auto   bool
+	}, len(h.peers))
+	for id, ap := range h.peers {
+		t, a := ap.poolSnapshot()
+		peerTargets[id] = struct {
+			target int
+			auto   bool
+		}{target: t, auto: a}
+	}
+	h.peersMu.Unlock()
+
 	h.nodesMu.RLock()
 	nodes := make([]NodeStatus, 0, len(h.nodes))
 	for _, n := range h.nodes {
 		ns := n.snapshot()
+		if pt, ok := peerTargets[ns.NodeID]; ok {
+			ns.TargetPool = pt.target
+			ns.AutoPool = pt.auto
+		}
 		snap.TotalTX += ns.BytesTX
 		snap.TotalRX += ns.BytesRX
 		snap.ActiveConns += ns.ActiveStreams

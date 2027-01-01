@@ -422,7 +422,14 @@
           </div>
           <div>
             <label data-i18n="poolSize">تعداد کانال موازی (Pool)</label>
-            <input id="pairPool" type="number" min="1" max="64" value="12" />
+            <select id="pairPool">
+              <option value="auto" selected>🤖 خودکار هوشمند (Auto — پیشنهادی)</option>
+              <option value="8">دستی: 8 کانال</option>
+              <option value="12">دستی: 12 کانال</option>
+              <option value="16">دستی: 16 کانال</option>
+              <option value="24">دستی: 24 کانال</option>
+              <option value="32">دستی: 32 کانال</option>
+            </select>
           </div>
         </div>
 
@@ -866,19 +873,25 @@ async function refreshHub() {
         const rtt = live.rtt_ms > 0 ? live.rtt_ms.toFixed(1) + ' ms' : '-';
         const addr = peer.addr || live.remote_ip || '-';
         const tr = peer.transport || st.transport || '-';
-        const poolText = peer.pool_size ? `${live.sessions || 0} / ${peer.pool_size}` : `${live.sessions || 0}`;
+        const isAuto = Boolean(peer.auto_pool || live.auto_pool);
+        const targetPool = live.target_pool || peer.pool_size || 0;
+        const poolText = targetPool ? `${live.sessions || 0} / ${targetPool}` : `${live.sessions || 0}`;
+        const poolCell = isAuto
+          ? `<span class="mono">${esc(poolText)}</span> <span class="badge ok" style="font-size:10px;padding:2px 6px;">🤖 AUTO</span>`
+          : `<span class="mono">${esc(poolText)}</span>`;
+        const poolBtnLabel = isAuto ? `🤖 Auto (${targetPool || live.sessions || 0})` : `⚡ Pool (${peer.pool_size || 12})`;
         return `<tr>
           <td class="mono"><strong>${esc(id)}</strong></td>
           <td class="mono">${esc(addr)}</td>
           <td><span class="badge info mono">${esc(tr)}</span></td>
-          <td class="mono">${esc(poolText)}</td>
+          <td>${poolCell}</td>
           <td class="mono">${esc(rtt)}</td>
           <td class="mono">${live.active_streams || 0}</td>
           <td class="mono">${fmtBytes(live.bytes_tx)} / ${fmtBytes(live.bytes_rx)}</td>
           <td><span class="badge ${online ? 'ok' : 'err'}"><span class="dot"></span>${online ? 'ONLINE' : 'OFFLINE'}</span></td>
           <td>
             <div class="btn-row">
-              ${peer.addr ? `<button class="btn btn-sm" onclick="changePool('${esc(id)}', ${peer.pool_size || 4})">⚡ Pool (${peer.pool_size || 4})</button>` : ''}
+              ${peer.addr ? `<button class="btn btn-sm ${isAuto ? 'btn-success' : ''}" onclick="changePool('${esc(id)}', ${peer.pool_size || 12}, ${isAuto})">${poolBtnLabel}</button>` : ''}
               ${peer.addr ? `<button class="btn btn-sm" onclick="rebenchmarkPeer('${esc(id)}')">${I18N[lang].retest}</button>` : ''}
               ${peer.addr ? `<button class="btn btn-sm btn-danger" onclick="removePeer('${esc(id)}')">${I18N[lang].remove}</button>` : ''}
             </div>
@@ -1041,6 +1054,12 @@ $('benchBtn').addEventListener('click', () => {
   runBenchmark({ pairing_code: code, sni: $('pairSni').value.trim() });
 });
 
+function readPoolSelection() {
+  const v = String($('pairPool').value || 'auto').trim().toLowerCase();
+  if (v === 'auto' || v === '0') return { auto_pool: true, pool_size: 0 };
+  return { auto_pool: false, pool_size: parseInt(v, 10) || 12 };
+}
+
 $('quickConnectBtn').addEventListener('click', async () => {
   const code = $('pairCodeInput').value.trim();
   if (!code) { showToast('لطفاً ابتدا کد اتصال (TP2-...) را وارد کنید', true); return; }
@@ -1051,7 +1070,7 @@ $('quickConnectBtn').addEventListener('click', async () => {
         pairing_code: code,
         node_id: $('pairNodeId').value.trim(),
         sni: $('pairSni').value.trim(),
-        pool_size: parseInt($('pairPool').value, 10) || 12
+        ...readPoolSelection()
       })
     });
     showToast(I18N[lang].connectedOk);
@@ -1067,7 +1086,7 @@ window.applyBenchChoice = async function(tr) {
     const body = {
       transport: tr,
       sni: $('pairSni').value.trim(),
-      pool_size: parseInt($('pairPool').value, 10) || 12
+      ...readPoolSelection()
     };
     if (lastBenchTarget.pairing_code) {
       body.pairing_code = lastBenchTarget.pairing_code;
@@ -1085,14 +1104,27 @@ window.applyBenchChoice = async function(tr) {
   } catch (e) { showToast(e.message, true); }
 };
 
-window.changePool = async function(nodeId, curPool) {
-  const val = prompt(`تعداد کانال موازی (Pool Size) برای ${nodeId} (پیشنهادی برای سرور شلوغ: 12 تا 24، حداکثر 64):`, String(Math.max(curPool || 4, 12)));
-  if (!val) return;
-  const n = parseInt(val, 10);
-  if (!n || n < 1 || n > 64) { showToast('عدد بین ۱ تا ۶۴ وارد کنید', true); return; }
+window.changePool = async function(nodeId, curPool, isAuto) {
+  const defVal = isAuto ? String(curPool || 12) : 'auto';
+  const val = prompt(
+    `تنظیم Pool برای ${nodeId} (بدون قطعی):\n• کلمه auto یا 0 = تنظیم خودکار هوشمند بر اساس تعداد کاربران و پینگ (پیشنهادی)\n• عدد ۱ تا ۶۴ = تنظیم دستی`,
+    defVal
+  );
+  if (val === null) return;
+  const trimmed = val.trim().toLowerCase();
+  if (trimmed === 'auto' || trimmed === '0' || trimmed === '') {
+    try {
+      await api('/api/hub/connect', { method: 'POST', body: JSON.stringify({ node_id: nodeId, auto_pool: true }) });
+      showToast(`حالت خودکار هوشمند (Auto-Pool) برای ${nodeId} بدون قطعی فعال شد! 🤖`);
+      await refreshHub();
+    } catch (e) { showToast(e.message, true); }
+    return;
+  }
+  const n = parseInt(trimmed, 10);
+  if (!n || n < 1 || n > 64) { showToast('auto یا عددی بین ۱ تا ۶۴ وارد کنید', true); return; }
   try {
-    await api('/api/hub/connect', { method: 'POST', body: JSON.stringify({ node_id: nodeId, pool_size: n }) });
-    showToast(`تعداد کانال‌های ${nodeId} به ${n} تغییر یافت!`);
+    await api('/api/hub/connect', { method: 'POST', body: JSON.stringify({ node_id: nodeId, auto_pool: false, pool_size: n }) });
+    showToast(`تعداد کانال‌های ${nodeId} بدون قطعی به ${n} تغییر یافت!`);
     await refreshHub();
   } catch (e) { showToast(e.message, true); }
 };

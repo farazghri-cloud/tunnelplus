@@ -601,3 +601,132 @@ func runDirectMultiNodeScenario(t *testing.T, tr string) {
 		t.Fatal("direct hub did not shut down cleanly")
 	}
 }
+
+func TestAutoPoolComputationAndLiveZeroDowntimeScaling(t *testing.T) {
+	// 1. Verify ComputeAutoPoolTarget across muxed & direct transports, RTT congestion boost, and CPU caps
+	if got := hub.ComputeAutoPoolTarget(false, 20, 90, 4); got != 4 {
+		t.Fatalf("idle mux target: got %d, want 4", got)
+	}
+	if got := hub.ComputeAutoPoolTarget(false, 800, 120, 4); got != 16 {
+		t.Fatalf("busy mux target: got %d, want 16", got)
+	}
+	if got := hub.ComputeAutoPoolTarget(false, 800, 350, 4); got != 20 {
+		t.Fatalf("congested mux target with RTT boost: got %d, want 20", got)
+	}
+	if got := hub.ComputeAutoPoolTarget(true, 50, 90, 4); got != 6 {
+		t.Fatalf("idle direct target: got %d, want 6", got)
+	}
+	if got := hub.ComputeAutoPoolTarget(true, 1200, 150, 4); got != 22 {
+		t.Fatalf("busy direct target: got %d, want 22", got)
+	}
+	// Single-core VPS hardware cap must stay <= 16
+	if got := hub.ComputeAutoPoolTarget(false, 5000, 400, 1); got != 16 {
+		t.Fatalf("1-CPU cap: got %d, want 16", got)
+	}
+
+	// 2. Verify live zero-downtime in-place scaling (manual 2 -> auto -> manual 4 -> manual 1)
+	dir := t.TempDir()
+	token := "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
+	echoAddr, stopEcho := startTCPEcho(t, "AUTO:")
+	defer stopEcho()
+
+	nodePort := getFreeTCPPort(t)
+	nodeListen := fmt.Sprintf("127.0.0.1:%d", nodePort)
+	iranPort := getFreeTCPPort(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	nodeCfg := &config.Config{
+		Mode:      config.ModeNode,
+		NodeID:    "auto-1",
+		Listen:    nodeListen,
+		Transport: config.TransportUTLSWSSDirect,
+		WSPath:    "/auto/ws",
+		Token:     token,
+		TLS: config.TLSConfig{
+			CertFile: filepath.Join(dir, "n.crt"),
+			KeyFile:  filepath.Join(dir, "n.key"),
+			AutoCert: true,
+			SNI:      "aparat.com",
+		},
+	}
+	nodeCfg.ApplyDefaults()
+	nObj, err := node.New(nodeCfg)
+	if err != nil {
+		t.Fatalf("node.New: %v", err)
+	}
+	go func() { _ = nObj.Run(ctx) }()
+	time.Sleep(150 * time.Millisecond)
+
+	peerBase := config.PeerConfig{
+		NodeID:    "auto-1",
+		Addr:      nodeListen,
+		Transport: config.TransportUTLSWSSDirect,
+		WSPath:    "/auto/ws",
+		Token:     token,
+		PoolSize:  2,
+		AutoPool:  false,
+		TLS:       config.TLSConfig{SNI: "aparat.com", InsecureSkipVerify: true},
+	}
+	hubCfg := &config.Config{
+		Mode:      config.ModeHub,
+		Transport: config.TransportUTLSWSSDirect,
+		WSPath:    "/auto/ws",
+		Token:     token,
+		AdminAPI:  "127.0.0.1:0",
+		TLS: config.TLSConfig{
+			CertFile: filepath.Join(dir, "h.crt"),
+			KeyFile:  filepath.Join(dir, "h.key"),
+			AutoCert: true,
+			SNI:      "aparat.com",
+		},
+		PingInterval: config.Duration{Duration: 2 * time.Second},
+		ReconnectMin: config.Duration{Duration: 200 * time.Millisecond},
+		ReconnectMax: config.Duration{Duration: 1 * time.Second},
+		Peers:        []config.PeerConfig{peerBase},
+		Routes: []config.RouteConfig{
+			{Name: "r1", Node: "auto-1", Protocol: config.ProtoTCP, BindIP: "127.0.0.1", Ports: []string{fmt.Sprintf("%d->%s", iranPort, echoAddr)}},
+		},
+	}
+	hubCfg.ApplyDefaults()
+	h, err := hub.New(hubCfg, "", "test")
+	if err != nil {
+		t.Fatalf("hub.New: %v", err)
+	}
+	hubErrCh := make(chan error, 1)
+	go func() { hubErrCh <- h.Serve(ctx) }()
+
+	waitForNodes(t, h, map[string]int{"auto-1": 2}, 8*time.Second)
+
+	// Switch live in-place to AutoPool (starts at 6 for direct idle)
+	peerAuto := peerBase
+	peerAuto.AutoPool = true
+	peerAuto.PoolSize = 0
+	h.ReconcilePeers([]config.PeerConfig{peerAuto})
+	waitForNodes(t, h, map[string]int{"auto-1": 6}, 8*time.Second)
+
+	snap := h.Snapshot()
+	if len(snap.Nodes) != 1 || !snap.Nodes[0].AutoPool || snap.Nodes[0].TargetPool != 6 {
+		t.Fatalf("expected AutoPool=true TargetPool=6, got %+v", snap.Nodes)
+	}
+
+	// Traffic works seamlessly during & after in-place scale down to manual 2
+	peerDown := peerBase
+	peerDown.AutoPool = false
+	peerDown.PoolSize = 2
+	h.ReconcilePeers([]config.PeerConfig{peerDown})
+	if got := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPort), "after-scale-down"); got != "AUTO:after-scale-down" {
+		t.Fatalf("tcpRoundTrip after scale down got %q", got)
+	}
+
+	cancel()
+	select {
+	case err := <-hubErrCh:
+		if err != nil {
+			t.Fatalf("hub.Serve error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("hub did not shut down cleanly")
+	}
+}

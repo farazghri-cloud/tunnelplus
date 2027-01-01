@@ -297,6 +297,7 @@ func (s *Server) handleHubOverview(w http.ResponseWriter, _ *http.Request) {
 		AgentAddr string `json:"agent_addr,omitempty"`
 		Transport string `json:"transport"`
 		PoolSize  int    `json:"pool_size"`
+		AutoPool  bool   `json:"auto_pool"`
 		SNI       string `json:"sni,omitempty"`
 		HasPin    bool   `json:"has_pin"`
 	}
@@ -308,6 +309,7 @@ func (s *Server) handleHubOverview(w http.ResponseWriter, _ *http.Request) {
 			AgentAddr: p.AgentAddr,
 			Transport: p.Transport,
 			PoolSize:  p.PoolSize,
+			AutoPool:  p.AutoPool,
 			SNI:       p.TLS.SNI,
 			HasPin:    p.TLS.CertPin != "",
 		})
@@ -439,6 +441,7 @@ func (s *Server) handleHubConnect(w http.ResponseWriter, r *http.Request) {
 		Transport   string `json:"transport"`
 		SNI         string `json:"sni"`
 		PoolSize    int    `json:"pool_size"`
+		AutoPool    *bool  `json:"auto_pool"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
@@ -457,6 +460,7 @@ func (s *Server) handleHubConnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var peer config.PeerConfig
+	needRemoteApply := false
 	if strings.TrimSpace(req.PairingCode) != "" {
 		payload, err := protocol.DecodePairingCode(req.PairingCode)
 		if err != nil {
@@ -479,9 +483,17 @@ func (s *Server) handleHubConnect(w http.ResponseWriter, r *http.Request) {
 		if payload.AgentPort > 0 {
 			agentAddr = net.JoinHostPort(payload.Host, strconv.Itoa(payload.AgentPort))
 		}
+		autoPool := false
 		pool := req.PoolSize
-		if pool <= 0 {
-			pool = 4
+		if req.AutoPool != nil {
+			autoPool = *req.AutoPool
+		} else if pool <= 0 {
+			autoPool = true
+		}
+		if autoPool {
+			pool = 0
+		} else if pool <= 0 {
+			pool = 12
 		}
 
 		peer = config.PeerConfig{
@@ -492,24 +504,38 @@ func (s *Server) handleHubConnect(w http.ResponseWriter, r *http.Request) {
 			WSPath:    payload.WSPath,
 			Token:     payload.Token,
 			PoolSize:  pool,
+			AutoPool:  autoPool,
 			TLS: config.TLSConfig{
 				SNI:                sni,
 				CertPin:            payload.CertPin,
 				InsecureSkipVerify: payload.CertPin == "",
 			},
 		}
+		needRemoteApply = true
 	} else if strings.TrimSpace(req.NodeID) != "" {
 		found := false
 		for _, existing := range cfg.Peers {
 			if existing.NodeID == req.NodeID {
 				peer = existing
-				if strings.TrimSpace(req.Transport) != "" {
-					peer.Transport = strings.TrimSpace(req.Transport)
+				if tr := strings.TrimSpace(req.Transport); tr != "" && tr != existing.Transport {
+					peer.Transport = tr
+					needRemoteApply = true
 				}
-				if strings.TrimSpace(req.SNI) != "" {
-					peer.TLS.SNI = strings.TrimSpace(req.SNI)
+				if sni := strings.TrimSpace(req.SNI); sni != "" && sni != existing.TLS.SNI {
+					peer.TLS.SNI = sni
+					needRemoteApply = true
 				}
-				if req.PoolSize > 0 {
+				if req.AutoPool != nil {
+					peer.AutoPool = *req.AutoPool
+					if peer.AutoPool {
+						peer.PoolSize = 0
+					} else if req.PoolSize > 0 {
+						peer.PoolSize = req.PoolSize
+					} else if peer.PoolSize <= 0 {
+						peer.PoolSize = 12
+					}
+				} else if req.PoolSize > 0 {
+					peer.AutoPool = false
 					peer.PoolSize = req.PoolSize
 				}
 				found = true
@@ -525,9 +551,9 @@ func (s *Server) handleHubConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Best-effort remote apply so Foreign switches & persists the chosen transport automatically!
+	// Only notify Foreign Agent when transport/SNI actually changed (pool-only updates stay 100% zero-downtime!)
 	remoteApplied := false
-	if peer.AgentAddr != "" {
+	if needRemoteApply && peer.AgentAddr != "" {
 		if err := ApplyRemoteTransport(r.Context(), peer.AgentAddr, peer.Token, peer.Transport, peer.TLS.SNI, peer.WSPath); err == nil {
 			remoteApplied = true
 		} else {

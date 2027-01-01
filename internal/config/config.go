@@ -93,6 +93,7 @@ type PeerConfig struct {
 	WSPath    string    `yaml:"ws_path,omitempty"`
 	Token     string    `yaml:"token,omitempty"`
 	PoolSize  int       `yaml:"pool_size,omitempty"`
+	AutoPool  bool      `yaml:"auto_pool,omitempty"`
 	TLS       TLSConfig `yaml:"tls,omitempty"`
 }
 
@@ -269,11 +270,20 @@ func (c *Config) ApplyDefaults() {
 			if c.Peers[i].Token == "" {
 				c.Peers[i].Token = c.Token
 			}
-			if c.Peers[i].PoolSize <= 0 {
-				c.Peers[i].PoolSize = 8
-			}
-			if c.Peers[i].PoolSize > 64 {
-				c.Peers[i].PoolSize = 64
+			if c.Peers[i].AutoPool {
+				if c.Peers[i].PoolSize < 0 {
+					c.Peers[i].PoolSize = 0
+				}
+				if c.Peers[i].PoolSize > 64 {
+					c.Peers[i].PoolSize = 64
+				}
+			} else {
+				if c.Peers[i].PoolSize <= 0 {
+					c.Peers[i].PoolSize = 8
+				}
+				if c.Peers[i].PoolSize > 64 {
+					c.Peers[i].PoolSize = 64
+				}
 			}
 			if c.Peers[i].TLS.SNI == "" {
 				c.Peers[i].TLS.SNI = c.TLS.SNI

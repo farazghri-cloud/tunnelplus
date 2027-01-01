@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	version = "2.3.0"
+	version = "2.4.0"
 	commit  = "dev"
 )
 
@@ -863,8 +863,16 @@ func cmdStatus(args []string) error {
 			if n.RTTMs > 0 {
 				rtt = fmt.Sprintf("%.1f ms", n.RTTMs)
 			}
-			fmt.Fprintf(tw, "  %s\t%s\t%d\t%s\t%d\t%s\t%s\t%s\n",
-				n.NodeID, n.RemoteIP, n.Sessions, rtt, n.ActiveStreams,
+			poolStr := fmt.Sprintf("%d", n.Sessions)
+			if n.TargetPool > 0 {
+				if n.AutoPool {
+					poolStr = fmt.Sprintf("%d/%d AUTO", n.Sessions, n.TargetPool)
+				} else {
+					poolStr = fmt.Sprintf("%d/%d", n.Sessions, n.TargetPool)
+				}
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+				n.NodeID, n.RemoteIP, poolStr, rtt, n.ActiveStreams,
 				formatBytes(n.BytesTX), formatBytes(n.BytesRX), state)
 		}
 		_ = tw.Flush()

@@ -418,6 +418,73 @@ service_menu() {
     esac
 }
 
+gre_menu() {
+    while true; do
+        clear
+        echo -e "${CYAN}${BOLD}=== GRE Layer-3 Kernel Tunnel Manager (1-Iran <-> N-Foreign) ===${NC}"
+        /usr/local/bin/tp-gre status || true
+        echo "  1) Add Foreign Server GRE Tunnel (Run on IRAN server)"
+        echo "  2) Add Iran Server GRE Tunnel    (Run on FOREIGN server)"
+        echo "  3) Forward Port(s) over GRE      (Single / Multi / Remap / Range, TCP+UDP)"
+        echo "  4) Remove a GRE Tunnel"
+        echo "  5) Remove a Forwarded Port"
+        echo "  0) Back"
+        local c
+        read -rp "Choice [0-5]: " c
+        case "${c}" in
+            1)
+                local id remote_ip mtu
+                read -rp "Foreign Server ID (e.g. nth-1, de-1, fi-1): " id
+                read -rp "Foreign Server Public IP: " remote_ip
+                read -rp "MTU [default 1420]: " mtu
+                mtu="${mtu:-1420}"
+                /usr/local/bin/tp-gre add-iran --id "${id}" --remote "${remote_ip}" --mtu "${mtu}"
+                pause
+                ;;
+            2)
+                local id slot iran_ip mtu
+                read -rp "Foreign Server ID (must match Iran, e.g. nth-1): " id
+                read -rp "GRE Slot Number (printed by Iran, default 1): " slot
+                slot="${slot:-1}"
+                read -rp "Iran Server Public IP: " iran_ip
+                read -rp "MTU [default 1420]: " mtu
+                mtu="${mtu:-1420}"
+                /usr/local/bin/tp-gre add-foreign --id "${id}" --slot "${slot}" --remote "${iran_ip}" --mtu "${mtu}"
+                pause
+                ;;
+            3)
+                local id proto ports pc
+                read -rp "Target Foreign GRE Node ID (e.g. nth-1): " id
+                echo "Protocol: 1) both (TCP+UDP)  2) tcp  3) udp"
+                read -rp "Choice [1-3, default 1]: " pc
+                case "${pc:-1}" in
+                    1) proto="both" ;;
+                    2) proto="tcp" ;;
+                    3) proto="udp" ;;
+                    *) proto="both" ;;
+                esac
+                read -rp "Ports (e.g. 42144 or 443,2053,8443->443,20000-20010): " ports
+                /usr/local/bin/tp-gre forward --id "${id}" --proto "${proto}" --ports "${ports}"
+                pause
+                ;;
+            4)
+                local id
+                read -rp "GRE Node ID to remove: " id
+                [[ -n "${id}" ]] && /usr/local/bin/tp-gre rm-tunnel "${id}"
+                pause
+                ;;
+            5)
+                local port
+                read -rp "Listen port/range to remove (e.g. 42144): " port
+                [[ -n "${port}" ]] && /usr/local/bin/tp-gre rm-port "${port}"
+                pause
+                ;;
+            0) return ;;
+            *) ;;
+        esac
+    done
+}
+
 while true; do
     clear
     MODE="$(current_mode)"
@@ -437,6 +504,7 @@ while true; do
     echo -e "  ${BLUE}6)${NC} Live Status Dashboard (Connected Nodes, RTT, Ports, Traffic)"
     echo -e "  ${BLUE}7)${NC} Print One-Line Join Command (Reverse Mode)"
     echo -e "  ${BLUE}12)${NC} Manage Direct-Mode Foreign Peers (Iran -> Foreign)"
+    echo -e "  ${GREEN}13)${NC} GRE Kernel Tunnel Manager (Layer-3 IP Proto 47, 1-to-N)"
     echo -e "────────────────────────────────────────────────────────────"
     echo -e "  ${YELLOW}8)${NC} Optimize Ubuntu Kernel (BBR + High-Speed Sysctl)"
     echo -e "  ${YELLOW}9)${NC} Service Controls & Live Logs"
@@ -444,7 +512,7 @@ while true; do
     echo -e "  ${RED}11)${NC} Uninstall TunnelPlus"
     echo -e "  ${NC}0)${NC} Exit"
     echo -e "────────────────────────────────────────────────────────────"
-    read -rp "Select an option [0-12]: " choice
+    read -rp "Select an option [0-13]: " choice
 
     case "${choice}" in
         1) setup_iran_hub ;;
@@ -464,6 +532,7 @@ while true; do
             fi
             ;;
         12) manage_peers_menu ;;
+        13) gre_menu ;;
         0) exit 0 ;;
         *) echo -e "${RED}Invalid choice.${NC}"; sleep 1 ;;
     esac

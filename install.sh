@@ -4,6 +4,7 @@ set -euo pipefail
 REPO="farazghri-cloud/tunnelplus"
 BIN_PATH="/usr/local/bin/tunnelplus"
 MENU_PATH="/usr/local/bin/tp"
+GRE_PATH="/usr/local/bin/tp-gre"
 CONFIG_DIR="/etc/tunnelplus"
 CONFIG_FILE="${CONFIG_DIR}/config.yaml"
 SERVICE_FILE="/etc/systemd/system/tunnelplus.service"
@@ -45,7 +46,7 @@ install_deps() {
     if command -v apt-get >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
         local missing=()
-        for pkg in curl ca-certificates iproute2; do
+        for pkg in curl ca-certificates iproute2 iptables; do
             if ! dpkg -s "${pkg}" >/dev/null 2>&1; then
                 missing+=("${pkg}")
             fi
@@ -88,11 +89,13 @@ download_binary() {
 }
 
 download_menu() {
-    log_info "Installing interactive manager (tp)..."
+    log_info "Installing interactive manager (tp) & GRE engine (tp-gre)..."
     curl -fsSL --retry 3 --connect-timeout 15 -o "${MENU_PATH}" "${RAW_BASE}/scripts/tp-menu.sh"
     chmod +x "${MENU_PATH}"
     ln -sf "${MENU_PATH}" /usr/local/bin/tunnelplus-menu
-    log_ok "Installed interactive menu: run 'tp' anytime!"
+    curl -fsSL --retry 3 --connect-timeout 15 -o "${GRE_PATH}" "${RAW_BASE}/scripts/tp-gre.sh"
+    chmod +x "${GRE_PATH}"
+    log_ok "Installed interactive menu (tp) and GRE manager (tp-gre)!"
 }
 
 install_systemd() {
@@ -154,9 +157,10 @@ detect_public_ip() {
 
 uninstall_all() {
     log_warn "Uninstalling TunnelPlus..."
-    systemctl stop tunnelplus >/dev/null 2>&1 || true
-    systemctl disable tunnelplus >/dev/null 2>&1 || true
-    rm -f "${SERVICE_FILE}" "${BIN_PATH}" "${MENU_PATH}" /usr/local/bin/tunnelplus-menu /etc/sysctl.d/99-tunnelplus.conf
+    systemctl stop tunnelplus tunnelplus-gre >/dev/null 2>&1 || true
+    systemctl disable tunnelplus tunnelplus-gre >/dev/null 2>&1 || true
+    "${GRE_PATH}" down >/dev/null 2>&1 || true
+    rm -f "${SERVICE_FILE}" /etc/systemd/system/tunnelplus-gre.service "${BIN_PATH}" "${MENU_PATH}" "${GRE_PATH}" /usr/local/bin/tunnelplus-menu /etc/sysctl.d/99-tunnelplus.conf /etc/sysctl.d/98-tunnelplus-gre.conf
     systemctl daemon-reload >/dev/null 2>&1 || true
     rm -rf "${CONFIG_DIR}"
     log_ok "TunnelPlus completely removed."

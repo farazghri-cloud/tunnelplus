@@ -21,6 +21,7 @@ jobs:
         run: |
           bash -n install.sh
           bash -n scripts/tp-menu.sh
+          bash -n scripts/tp-gre.sh
 
       - name: Resolve modules
         run: go mod tidy

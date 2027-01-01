@@ -15,18 +15,20 @@ import (
 	"github.com/farazghri-cloud/tunnelplus/internal/protocol"
 	"github.com/gorilla/websocket"
 	"github.com/hashicorp/yamux"
+	"github.com/xtaci/smux"
 )
 
 type wssServer struct {
 	cfg       *config.Config
 	allow     AllowFunc
 	onSession SessionHandler
+	useSmux   bool
 	ln        net.Listener
 	httpSrv   *http.Server
 	upgrader  websocket.Upgrader
 }
 
-func newWSSServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSession SessionHandler) (*wssServer, error) {
+func newWSSServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSession SessionHandler, useSmux bool) (*wssServer, error) {
 	rawLn, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("wss listen %s: %w", cfg.Listen, err)
@@ -38,6 +40,7 @@ func newWSSServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onS
 		cfg:       cfg,
 		allow:     allow,
 		onSession: onSession,
+		useSmux:   useSmux,
 		ln:        tlsLn,
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  32 * 1024,
@@ -112,6 +115,20 @@ func (s *wssServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
+
+	if s.useSmux {
+		sm, err := smux.Server(conn, defaultSmuxConfig())
+		if err != nil {
+			_ = conn.Close()
+			log.Printf("[hub/utls-wss] smux server init failed for %s: %v", info.NodeID, err)
+			return
+		}
+		s.onSession(AcceptedSession{
+			Info:    info,
+			Session: &smuxSession{sess: sm},
+		})
+		return
+	}
 
 	ym, err := yamux.Server(conn, defaultYamuxConfig())
 	if err != nil {

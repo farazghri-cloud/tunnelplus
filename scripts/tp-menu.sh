@@ -47,19 +47,27 @@ service_state() {
 }
 
 choose_transport() {
-    echo -e "\nSelect Tunnel Transport Protocol:" >&2
-    echo -e "  ${GREEN}1)${NC} tcp-mux  — AES-256-GCM Encrypted TCP + Yamux ${YELLOW}(Fastest / Zero TLS-SNI DPI)${NC}" >&2
-    echo -e "  ${GREEN}2)${NC} wss-mux  — WebSocket over TLS 1.3 + Yamux + Decoy HTTP ${YELLOW}(CDN / HTTPS Camouflage)${NC}" >&2
-    echo -e "  ${GREEN}3)${NC} tls-mux  — Raw TLS 1.3 + Yamux + Decoy HTTP ${YELLOW}(TLS 1.3 Stream)${NC}" >&2
-    echo -e "  ${GREEN}4)${NC} quic     — QUIC / HTTP3 UDP Native Multiplexing ${YELLOW}(Zero Head-of-Line Blocking)${NC}" >&2
+    echo -e "\nSelect Tunnel Transport Protocol (8 High-Performance Engines):" >&2
+    echo -e "  ${GREEN}1)${NC} utls-wss — Chrome uTLS (JA3/JA4) + WebSocket + Smux v2 ${YELLOW}(Best Anti-DPI)${NC}" >&2
+    echo -e "  ${GREEN}2)${NC} utls-tls — Chrome uTLS (JA3/JA4) + TLS 1.3 + Smux v2 ${YELLOW}(Fast Anti-DPI TCP)${NC}" >&2
+    echo -e "  ${GREEN}3)${NC} h2-mux   — HTTP/2 gRPC + Chrome uTLS + Smux v2 ${YELLOW}(gRPC Camouflage)${NC}" >&2
+    echo -e "  ${GREEN}4)${NC} kcp-mux  — UDP KCP + Reed-Solomon FEC (10+3) + AES-256 ${YELLOW}(Best for Packet Loss)${NC}" >&2
+    echo -e "  ${GREEN}5)${NC} quic     — UDP QUIC / HTTP3 Native Multiplexing" >&2
+    echo -e "  ${GREEN}6)${NC} wss-mux  — Standard TLS 1.3 + WebSocket + Yamux" >&2
+    echo -e "  ${GREEN}7)${NC} tls-mux  — Standard TLS 1.3 + Yamux" >&2
+    echo -e "  ${GREEN}8)${NC} tcp-mux  — Pure AES-256-GCM Raw TCP + Yamux" >&2
     local choice
-    read -rp "Choice [1-4, default 1]: " choice
+    read -rp "Choice [1-8, default 1]: " choice
     case "${choice:-1}" in
-        1) echo "tcp-mux" ;;
-        2) echo "wss-mux" ;;
-        3) echo "tls-mux" ;;
-        4) echo "quic" ;;
-        *) echo "tcp-mux" ;;
+        1) echo "utls-wss" ;;
+        2) echo "utls-tls" ;;
+        3) echo "h2-mux" ;;
+        4) echo "kcp-mux" ;;
+        5) echo "quic" ;;
+        6) echo "wss-mux" ;;
+        7) echo "tls-mux" ;;
+        8) echo "tcp-mux" ;;
+        *) echo "utls-wss" ;;
     esac
 }
 

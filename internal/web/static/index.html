@@ -583,10 +583,14 @@
           <div>
             <label data-i18n="colProto">پروتکل</label>
             <select id="nodeTrSelect">
-              <option value="wss-mux">wss-mux (TLS 1.3 WebSocket — پیشنهادی ایران)</option>
-              <option value="tls-mux">tls-mux (TLS 1.3 خالص)</option>
-              <option value="tcp-mux">tcp-mux (AES-256-GCM)</option>
-              <option value="quic">quic (UDP / HTTP3)</option>
+              <option value="utls-wss">utls-wss (Chrome uTLS + WS + Smux — بهترین ضد DPI)</option>
+              <option value="utls-tls">utls-tls (Chrome uTLS + TLS 1.3 + Smux)</option>
+              <option value="h2-mux">h2-mux (HTTP/2 gRPC + Chrome uTLS + Smux)</option>
+              <option value="kcp-mux">kcp-mux (UDP KCP + FEC + AES-256 — ضد پکت‌لاس)</option>
+              <option value="quic">quic (UDP QUIC / HTTP3)</option>
+              <option value="wss-mux">wss-mux (TLS 1.3 + WebSocket + Yamux)</option>
+              <option value="tls-mux">tls-mux (TLS 1.3 + Yamux)</option>
+              <option value="tcp-mux">tcp-mux (AES-256-GCM Raw TCP)</option>
             </select>
           </div>
           <div>
@@ -650,7 +654,7 @@ const I18N = {
     manualSwitch: 'تغییر دستی پروتکل (اختیاری)',
     applyBtn: 'ذخیره و اعمال فوری',
     copied: 'کد اتصال کپی شد!',
-    testing: 'در حال تست پروتکل‌ها بین ایران و خارج (۵ تا ۱۰ ثانیه)...',
+    testing: 'در حال تست واقعی هر ۸ پروتکل بین ایران و خارج (۱۰ تا ۲۰ ثانیه)...',
     recommended: '⭐ پیشنهادی',
     connectWith: 'اتصال با این پروتکل',
     retest: '⚡ تست مجدد',
@@ -707,7 +711,7 @@ const I18N = {
     manualSwitch: 'Manual Protocol Switch (Optional)',
     applyBtn: 'Save & Apply',
     copied: 'Pairing code copied!',
-    testing: 'Benchmarking all protocols between Iran and Foreign...',
+    testing: 'Benchmarking all 8 protocols between Iran and Foreign (10-20s)...',
     recommended: '⭐ Best',
     connectWith: 'Connect',
     retest: '⚡ Re-Test',
@@ -993,17 +997,22 @@ async function runBenchmark(payload) {
       method: 'POST',
       body: JSON.stringify(payload)
     });
-    const rows = res.results || [];
+    const rows = (res.results || []).slice().sort((a, b) => {
+      if (a.recommended !== b.recommended) return a.recommended ? -1 : 1;
+      if (a.ok !== b.ok) return a.ok ? -1 : 1;
+      return (b.speed_mbps || 0) - (a.speed_mbps || 0);
+    });
     $('benchBody').innerHTML = rows.map((r) => {
       const badge = r.ok
         ? `<span class="badge ok"><span class="dot"></span>OK</span>`
         : `<span class="badge err" title="${esc(r.error)}"><span class="dot"></span>FAIL</span>`;
       const rec = r.recommended ? ` <span class="badge warn">${I18N[lang].recommended}</span>` : '';
+      const tag = r.tag ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">${esc(r.tag)}</div>` : '';
       const action = r.ok
         ? `<button class="btn btn-sm ${r.recommended ? 'btn-success' : 'btn-primary'}" onclick="applyBenchChoice('${esc(r.transport)}')">${I18N[lang].connectWith}</button>`
         : `<span style="color:var(--muted);font-size:11px;">${esc((r.error || '').slice(0, 60))}</span>`;
       return `<tr>
-        <td class="mono"><strong>${esc(r.transport)}</strong>${rec}</td>
+        <td><div class="mono"><strong>${esc(r.transport)}</strong>${rec}</div>${tag}</td>
         <td>${badge}</td>
         <td class="mono">${r.ok ? r.rtt_ms.toFixed(1) + ' ms' : '-'}</td>
         <td class="mono">${r.ok ? r.speed_mbps.toFixed(1) + ' Mbps' : '-'}</td>

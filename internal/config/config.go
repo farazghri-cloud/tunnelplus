@@ -18,10 +18,14 @@ const (
 	ModeHub  = "hub"
 	ModeNode = "node"
 
-	TransportWSS  = "wss-mux"
-	TransportTLS  = "tls-mux"
-	TransportQUIC = "quic"
-	TransportTCP  = "tcp-mux"
+	TransportWSS     = "wss-mux"
+	TransportTLS     = "tls-mux"
+	TransportQUIC    = "quic"
+	TransportTCP     = "tcp-mux"
+	TransportUTLSWSS = "utls-wss"
+	TransportUTLSTLS = "utls-tls"
+	TransportH2      = "h2-mux"
+	TransportKCP     = "kcp-mux"
 
 	StrategyFailover   = "failover"
 	StrategyLeastRTT   = "least-rtt"
@@ -313,15 +317,24 @@ func (c *Config) ApplyDefaults() {
 	}
 }
 
+// IsValidTransport reports whether name is one of the 8 supported TunnelPlus transports.
+func IsValidTransport(name string) bool {
+	switch name {
+	case TransportWSS, TransportTLS, TransportQUIC, TransportTCP,
+		TransportUTLSWSS, TransportUTLSTLS, TransportH2, TransportKCP:
+		return true
+	default:
+		return false
+	}
+}
+
 // Validate checks configuration correctness.
 func (c *Config) Validate() error {
 	if c.Mode != ModeHub && c.Mode != ModeNode {
 		return fmt.Errorf("invalid mode %q (expected %q or %q)", c.Mode, ModeHub, ModeNode)
 	}
-	switch c.Transport {
-	case TransportWSS, TransportTLS, TransportQUIC, TransportTCP:
-	default:
-		return fmt.Errorf("invalid transport %q (expected %s, %s, %s, or %s)", c.Transport, TransportWSS, TransportTLS, TransportQUIC, TransportTCP)
+	if !IsValidTransport(c.Transport) {
+		return fmt.Errorf("invalid transport %q", c.Transport)
 	}
 	if len(strings.TrimSpace(c.Token)) < 16 {
 		return errors.New("token must be at least 16 characters")

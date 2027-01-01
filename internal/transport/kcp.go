@@ -1,0 +1,153 @@
+package transport
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"time"
+
+	"github.com/farazghri-cloud/tunnelplus/internal/config"
+	"github.com/farazghri-cloud/tunnelplus/internal/protocol"
+	kcp "github.com/xtaci/kcp-go/v5"
+	"github.com/xtaci/smux"
+)
+
+const (
+	kcpDataShards   = 10
+	kcpParityShards = 3
+)
+
+func kcpBlockCrypt(token string) (kcp.BlockCrypt, error) {
+	key := sha256.Sum256([]byte("tp-kcp-aes256:" + token))
+	return kcp.NewAESBlockCrypt(key[:])
+}
+
+func tuneKCP(sess *kcp.UDPSession) {
+	sess.SetStreamMode(true)
+	sess.SetWriteDelay(false)
+	// Fast/turbo mode: nodelay=1, interval=10ms, resend=2, nc=1 (disables slow TCP-like cwnd collapse under loss!)
+	sess.SetNoDelay(1, 10, 2, 1)
+	sess.SetWindowSize(1024, 1024)
+	sess.SetMtu(1350)
+	sess.SetACKNoDelay(true)
+}
+
+type kcpServer struct {
+	cfg       *config.Config
+	allow     AllowFunc
+	onSession SessionHandler
+	ln        *kcp.Listener
+}
+
+func newKCPServer(cfg *config.Config, allow AllowFunc, onSession SessionHandler) (*kcpServer, error) {
+	block, err := kcpBlockCrypt(cfg.Token)
+	if err != nil {
+		return nil, err
+	}
+	ln, err := kcp.ListenWithOptions(cfg.Listen, block, kcpDataShards, kcpParityShards)
+	if err != nil {
+		return nil, fmt.Errorf("kcp listen %s: %w", cfg.Listen, err)
+	}
+	_ = ln.SetReadBuffer(4 * 1024 * 1024)
+	_ = ln.SetWriteBuffer(4 * 1024 * 1024)
+	return &kcpServer{
+		cfg:       cfg,
+		allow:     allow,
+		onSession: onSession,
+		ln:        ln,
+	}, nil
+}
+
+func (s *kcpServer) Addr() string { return s.ln.Addr().String() }
+
+func (s *kcpServer) Serve(ctx context.Context) error {
+	go func() {
+		<-ctx.Done()
+		_ = s.ln.Close()
+	}()
+	for {
+		conn, err := s.ln.AcceptKCP()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return nil
+		}
+		go s.handleConn(conn)
+	}
+}
+
+func (s *kcpServer) Close() error { return s.ln.Close() }
+
+func (s *kcpServer) handleConn(conn *kcp.UDPSession) {
+	tuneKCP(conn)
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+
+	info, rejectCode, err := protocol.ReadAndVerifyHandshake(conn, s.cfg.Token)
+	if err != nil {
+		_ = protocol.WriteHandshakeReply(conn, rejectCode)
+		_ = conn.Close()
+		log.Printf("[hub/kcp] rejected connection from %s: %v", conn.RemoteAddr(), err)
+		return
+	}
+	if !isNodeAllowed(s.allow, info.NodeID) {
+		_ = protocol.WriteHandshakeReply(conn, protocol.HandshakeErrDeny)
+		_ = conn.Close()
+		log.Printf("[hub/kcp] denied unlisted node %q from %s", info.NodeID, conn.RemoteAddr())
+		return
+	}
+	if err := protocol.WriteHandshakeReply(conn, protocol.HandshakeOK); err != nil {
+		_ = conn.Close()
+		return
+	}
+	_ = conn.SetDeadline(time.Time{})
+
+	sm, err := smux.Server(conn, defaultSmuxConfig())
+	if err != nil {
+		_ = conn.Close()
+		log.Printf("[hub/kcp] smux server init failed for %s: %v", info.NodeID, err)
+		return
+	}
+
+	s.onSession(AcceptedSession{
+		Info:    info,
+		Session: &smuxSession{sess: sm},
+	})
+}
+
+func dialKCP(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSession, error) {
+	block, err := kcpBlockCrypt(cfg.Token)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := kcp.DialWithOptions(cfg.HubAddr, block, kcpDataShards, kcpParityShards)
+	if err != nil {
+		return nil, fmt.Errorf("kcp dial %s: %w", cfg.HubAddr, err)
+	}
+	tuneKCP(conn)
+
+	stopWatch := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
+	if err := protocol.WriteHandshake(conn, cfg.Token, cfg.NodeID, poolSlot); err != nil {
+		stopWatch()
+		_ = conn.Close()
+		return nil, fmt.Errorf("kcp handshake write: %w", err)
+	}
+	if err := protocol.ReadHandshakeReply(conn); err != nil {
+		stopWatch()
+		_ = conn.Close()
+		return nil, err
+	}
+	stopWatch()
+	_ = conn.SetDeadline(time.Time{})
+
+	sm, err := smux.Client(conn, defaultSmuxConfig())
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("kcp smux client: %w", err)
+	}
+	return &smuxSession{sess: sm}, nil
+}

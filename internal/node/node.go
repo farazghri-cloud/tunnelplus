@@ -244,9 +244,7 @@ func (n *Node) runDirectLoop(ctx context.Context) error {
 // SwitchDirectTransport hot-switches the Foreign Node's Direct-Mode listener to a new transport
 // (used both for temporary Smart Benchmark probing and permanent 1-click Apply!).
 func (n *Node) SwitchDirectTransport(tr, sni, wsPath string, persist bool) error {
-	switch tr {
-	case config.TransportWSS, config.TransportTLS, config.TransportTCP, config.TransportQUIC:
-	default:
+	if !config.IsValidTransport(tr) {
 		return fmt.Errorf("unsupported transport %q", tr)
 	}
 

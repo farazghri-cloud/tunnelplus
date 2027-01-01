@@ -22,6 +22,7 @@ import (
 // BenchmarkResult holds the measured performance of one transport protocol between Iran and Foreign.
 type BenchmarkResult struct {
 	Transport   string  `json:"transport"`
+	Tag         string  `json:"tag"`
 	OK          bool    `json:"ok"`
 	RTTMs       float64 `json:"rtt_ms"`
 	SpeedMbps   float64 `json:"speed_mbps"`
@@ -29,14 +30,41 @@ type BenchmarkResult struct {
 	Error       string  `json:"error,omitempty"`
 }
 
-// RunBenchmark tests all supported transports between the Iran Hub and a Foreign Node,
-// measuring real handshake, RTT latency (3x ping), and 256 KiB encrypted stream throughput.
+func transportTag(tr string) string {
+	switch tr {
+	case config.TransportUTLSWSS:
+		return "Chrome uTLS + WS + Smux"
+	case config.TransportUTLSTLS:
+		return "Chrome uTLS + TLS + Smux"
+	case config.TransportH2:
+		return "HTTP/2 gRPC + Chrome uTLS"
+	case config.TransportKCP:
+		return "UDP KCP + FEC + AES-256"
+	case config.TransportQUIC:
+		return "UDP QUIC / HTTP3"
+	case config.TransportWSS:
+		return "TLS 1.3 + WS + Yamux"
+	case config.TransportTLS:
+		return "TLS 1.3 + Yamux"
+	case config.TransportTCP:
+		return "AES-256-GCM Raw TCP"
+	default:
+		return tr
+	}
+}
+
+// RunBenchmark tests all 8 supported transports between the Iran Hub and a Foreign Node,
+// measuring real handshake, RTT latency (3x ping), and 1 MiB encrypted stream throughput.
 func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]BenchmarkResult, bool) {
 	allTransports := []string{
+		config.TransportUTLSWSS,
+		config.TransportUTLSTLS,
+		config.TransportH2,
+		config.TransportKCP,
+		config.TransportQUIC,
 		config.TransportWSS,
 		config.TransportTLS,
 		config.TransportTCP,
-		config.TransportQUIC,
 	}
 
 	agentReachable := false
@@ -72,6 +100,7 @@ func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]Bench
 			if err := callForeignAgent(ctx, agentAddr, payload.Token, "/api/agent/probe", body); err != nil {
 				results = append(results, BenchmarkResult{
 					Transport: tr,
+					Tag:       transportTag(tr),
 					OK:        false,
 					Error:     "agent switch failed: " + err.Error(),
 				})
@@ -86,6 +115,7 @@ func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]Bench
 		} else if tr != payload.Transport {
 			results = append(results, BenchmarkResult{
 				Transport: tr,
+				Tag:       transportTag(tr),
 				OK:        false,
 				Error:     "Foreign panel port unreachable (only current transport tested)",
 			})
@@ -115,7 +145,7 @@ func ApplyRemoteTransport(ctx context.Context, agentAddr, token, tr, sni, wsPath
 }
 
 func probeSingleTransport(ctx context.Context, payload protocol.PairingPayload, tr string) BenchmarkResult {
-	res := BenchmarkResult{Transport: tr}
+	res := BenchmarkResult{Transport: tr, Tag: transportTag(tr)}
 
 	dialCfg := &config.Config{
 		Mode:      config.ModeNode,
@@ -154,8 +184,8 @@ func probeSingleTransport(ctx context.Context, payload protocol.PairingPayload, 
 	}
 	res.RTTMs = math.Round((rttSum/float64(pingCount))*10) / 10
 
-	// 2. Measure 256 KiB encrypted stream throughput
-	const benchBytes = 256 * 1024
+	// 2. Measure 1 MiB encrypted stream throughput (past TCP slow-start)
+	const benchBytes = 1024 * 1024
 	mbps, berr := measureThroughput(ctx, sess, benchBytes)
 	if berr != nil {
 		res.Error = "speed test failed: " + berr.Error()
@@ -231,17 +261,25 @@ func markRecommended(results []BenchmarkResult) {
 		if !r.OK {
 			continue
 		}
-		// Composite score: higher speed & lower RTT win; small anti-DPI bonus for wss-mux/tls-mux
+		// Composite score: higher speed & lower RTT win; anti-DPI preference for Chrome uTLS / H2 / WSS / KCP
 		rttFactor := 1000.0 / (r.RTTMs + 20.0)
-		speedFactor := math.Min(r.SpeedMbps, 200.0) * 0.4
+		speedFactor := math.Min(r.SpeedMbps, 300.0) * 0.55
 		bonus := 0.0
 		switch r.Transport {
+		case config.TransportUTLSWSS:
+			bonus = 8.0 // Chrome JA3/JA4 + WebSocket + Smux v2
+		case config.TransportH2:
+			bonus = 7.0 // Native HTTP/2 gRPC + Chrome uTLS
+		case config.TransportUTLSTLS:
+			bonus = 6.5 // Chrome JA3/JA4 + TLS 1.3 + Smux v2
+		case config.TransportKCP:
+			bonus = 6.0 // UDP KCP + FEC anti-loss
 		case config.TransportWSS:
-			bonus = 6.0 // Best DPI resilience in Iran
+			bonus = 5.5
+		case config.TransportQUIC:
+			bonus = 4.0
 		case config.TransportTLS:
 			bonus = 3.0
-		case config.TransportQUIC:
-			bonus = 2.0
 		}
 		score := rttFactor + speedFactor + bonus
 		if score > bestScore {

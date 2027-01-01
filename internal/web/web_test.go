@@ -132,8 +132,8 @@ func TestSmartAutoBenchmarkAndRemoteApply(t *testing.T) {
 	if !agentUsed {
 		t.Fatal("expected Foreign Agent API to be reachable and used for multi-protocol benchmark")
 	}
-	if len(results) != 4 {
-		t.Fatalf("expected 4 transport benchmark results, got %d", len(results))
+	if len(results) != 8 {
+		t.Fatalf("expected 8 transport benchmark results, got %d", len(results))
 	}
 
 	recCount := 0

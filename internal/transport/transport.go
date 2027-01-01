@@ -50,9 +50,17 @@ type Server interface {
 func NewServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSession SessionHandler) (Server, error) {
 	switch cfg.Transport {
 	case config.TransportWSS:
-		return newWSSServer(cfg, cert, allow, onSession)
+		return newWSSServer(cfg, cert, allow, onSession, false)
+	case config.TransportUTLSWSS:
+		return newWSSServer(cfg, cert, allow, onSession, true)
 	case config.TransportTLS:
-		return newTLSServer(cfg, cert, allow, onSession)
+		return newTLSServer(cfg, cert, allow, onSession, false)
+	case config.TransportUTLSTLS:
+		return newTLSServer(cfg, cert, allow, onSession, true)
+	case config.TransportH2:
+		return newH2Server(cfg, cert, allow, onSession)
+	case config.TransportKCP:
+		return newKCPServer(cfg, allow, onSession)
 	case config.TransportQUIC:
 		return newQUICServer(cfg, cert, allow, onSession)
 	case config.TransportTCP:
@@ -67,8 +75,16 @@ func Dial(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSession,
 	switch cfg.Transport {
 	case config.TransportWSS:
 		return dialWSS(ctx, cfg, poolSlot)
+	case config.TransportUTLSWSS:
+		return dialUTLSWSS(ctx, cfg, poolSlot)
 	case config.TransportTLS:
 		return dialTLS(ctx, cfg, poolSlot)
+	case config.TransportUTLSTLS:
+		return dialUTLSTLS(ctx, cfg, poolSlot)
+	case config.TransportH2:
+		return dialH2(ctx, cfg, poolSlot)
+	case config.TransportKCP:
+		return dialKCP(ctx, cfg, poolSlot)
 	case config.TransportQUIC:
 		return dialQUIC(ctx, cfg, poolSlot)
 	case config.TransportTCP:
@@ -91,7 +107,7 @@ func defaultYamuxConfig() *yamux.Config {
 	cfg.EnableKeepAlive = true
 	cfg.KeepAliveInterval = 15 * time.Second
 	cfg.ConnectionWriteTimeout = 15 * time.Second
-	cfg.MaxStreamWindowSize = 1024 * 1024 // 1 MiB for high-BDP long-distance routes
+	cfg.MaxStreamWindowSize = 4 * 1024 * 1024 // 4 MiB for high-BDP Iran<->Europe links
 	cfg.StreamOpenTimeout = 15 * time.Second
 	cfg.StreamCloseTimeout = 30 * time.Second
 	cfg.LogOutput = os.Stderr
@@ -215,6 +231,8 @@ func tuneTCPConn(c net.Conn) {
 		_ = tc.SetNoDelay(true)
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(15 * time.Second)
+		_ = tc.SetReadBuffer(4 * 1024 * 1024)
+		_ = tc.SetWriteBuffer(4 * 1024 * 1024)
 	}
 }
 

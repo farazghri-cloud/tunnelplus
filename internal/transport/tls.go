@@ -13,17 +13,19 @@ import (
 	tpcrypto "github.com/farazghri-cloud/tunnelplus/internal/crypto"
 	"github.com/farazghri-cloud/tunnelplus/internal/protocol"
 	"github.com/hashicorp/yamux"
+	"github.com/xtaci/smux"
 )
 
 type tlsServer struct {
 	cfg       *config.Config
 	allow     AllowFunc
 	onSession SessionHandler
+	useSmux   bool
 	rawLn     net.Listener
 	tlsCfg    *tls.Config
 }
 
-func newTLSServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSession SessionHandler) (*tlsServer, error) {
+func newTLSServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSession SessionHandler, useSmux bool) (*tlsServer, error) {
 	rawLn, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("tls listen %s: %w", cfg.Listen, err)
@@ -32,6 +34,7 @@ func newTLSServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onS
 		cfg:       cfg,
 		allow:     allow,
 		onSession: onSession,
+		useSmux:   useSmux,
 		rawLn:     rawLn,
 		tlsCfg:    tpcrypto.BuildHubTLSConfig(cert, []string{"http/1.1"}),
 	}, nil
@@ -109,6 +112,20 @@ func (s *tlsServer) handleConn(ctx context.Context, rawConn net.Conn) {
 		return
 	}
 	_ = pConn.SetDeadline(time.Time{})
+
+	if s.useSmux {
+		sm, err := smux.Server(pConn, defaultSmuxConfig())
+		if err != nil {
+			_ = pConn.Close()
+			log.Printf("[hub/utls-tls] smux server init failed for %s: %v", info.NodeID, err)
+			return
+		}
+		s.onSession(AcceptedSession{
+			Info:    info,
+			Session: &smuxSession{sess: sm},
+		})
+		return
+	}
 
 	ym, err := yamux.Server(pConn, defaultYamuxConfig())
 	if err != nil {

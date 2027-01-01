@@ -156,6 +156,10 @@ func udpRoundTrip(t *testing.T, addr, payload string) string {
 
 func TestEndToEndMultiNodeAllTransports(t *testing.T) {
 	transports := []string{
+		config.TransportUTLSWSS,
+		config.TransportUTLSTLS,
+		config.TransportH2,
+		config.TransportKCP,
 		config.TransportWSS,
 		config.TransportTLS,
 		config.TransportQUIC,
@@ -189,7 +193,7 @@ func runMultiNodeScenario(t *testing.T, tr string) {
 
 	// Pick a free concrete port for Hub transport so we know HubAddr immediately
 	var hubPort int
-	if tr == config.TransportQUIC {
+	if tr == config.TransportQUIC || tr == config.TransportKCP {
 		hubPort = getFreeUDPPort(t)
 	} else {
 		hubPort = getFreeTCPPort(t)
@@ -383,8 +387,8 @@ func runMultiNodeScenario(t *testing.T, tr string) {
 		t.Fatalf("hot-reload port got %q, want %q", gotDyn, "NL:hot-reloaded")
 	}
 
-	// 6. Test Anti-DPI Decoy HTTP fallback on wss-mux and tls-mux
-	if tr == config.TransportWSS || tr == config.TransportTLS {
+	// 6. Test Anti-DPI Decoy HTTP fallback on HTTPS/TLS transports
+	if tr == config.TransportWSS || tr == config.TransportTLS || tr == config.TransportUTLSWSS || tr == config.TransportUTLSTLS || tr == config.TransportH2 {
 		httpClient := &http.Client{
 			Timeout: 5 * time.Second,
 			Transport: &http.Transport{
@@ -415,6 +419,10 @@ func runMultiNodeScenario(t *testing.T, tr string) {
 
 func TestEndToEndDirectModeAllTransports(t *testing.T) {
 	transports := []string{
+		config.TransportUTLSWSS,
+		config.TransportUTLSTLS,
+		config.TransportH2,
+		config.TransportKCP,
 		config.TransportTCP,
 		config.TransportWSS,
 		config.TransportTLS,
@@ -440,7 +448,7 @@ func runDirectMultiNodeScenario(t *testing.T, tr string) {
 	defer stopDeUDP()
 
 	var deListenPort, nlListenPort int
-	if tr == config.TransportQUIC {
+	if tr == config.TransportQUIC || tr == config.TransportKCP {
 		deListenPort = getFreeUDPPort(t)
 		nlListenPort = getFreeUDPPort(t)
 	} else {

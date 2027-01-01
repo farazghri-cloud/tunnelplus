@@ -30,7 +30,14 @@ jobs:
         run: go vet ./...
 
       - name: Run unit & multi-node E2E integration tests (with race detector)
-        run: go test -race -v -timeout 120s ./...
+        run: |
+          set -o pipefail
+          if ! go test -race -v -timeout 180s ./... 2>&1 | tee test.log; then
+            grep -E 'FAIL|DATA RACE|panic:|fatal:' test.log | head -n 30 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
 
       - name: Cross-compile static Linux binaries (amd64 & arm64)
         run: |

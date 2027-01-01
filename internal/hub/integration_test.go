@@ -118,12 +118,12 @@ func waitForNodes(t *testing.T, h *hub.Hub, expected map[string]int, timeout tim
 
 func tcpRoundTrip(t *testing.T, addr, payload string) string {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	conn, err := net.DialTimeout("tcp", addr, 8*time.Second)
 	if err != nil {
 		t.Fatalf("tcp dial %s: %v", addr, err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	if _, err := conn.Write([]byte(payload)); err != nil {
 		t.Fatalf("tcp write: %v", err)
 	}

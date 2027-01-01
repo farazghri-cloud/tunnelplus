@@ -801,16 +801,23 @@ func (h *Hub) openStreamForMapping(ctx context.Context, m *config.PortMapping, s
 				continue
 			}
 
-			_ = st.SetDeadline(time.Now().Add(10 * time.Second))
+			_ = st.SetDeadline(time.Now().Add(3 * time.Second))
 			if err := protocol.WriteStreamHeader(st, streamType, m.TargetAddr); err != nil {
 				lastErr = err
 				_ = st.Close()
+				_ = sess.Close()
+				entry.removeSession(sess)
 				continue
 			}
 			if err := protocol.ReadStreamReply(st); err != nil {
 				lastErr = err
 				_ = st.Close()
-				// Target dial failed on this foreign node; try next failover node if any
+				var ne net.Error
+				if errors.As(err, &ne) && ne.Timeout() {
+					_ = sess.Close()
+					entry.removeSession(sess)
+				}
+				// Target dial or dead peer failed on this foreign node; try next failover node if any
 				break
 			}
 			_ = st.SetDeadline(time.Time{})

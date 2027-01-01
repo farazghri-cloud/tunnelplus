@@ -111,13 +111,13 @@ type DecoyConfig struct {
 
 // RouteConfig maps one or more listening ports on the Iran Hub to one or more Foreign Nodes.
 type RouteConfig struct {
-	Name     string   `yaml:"name"`
-	Node     string   `yaml:"node,omitempty"`
-	Nodes    []string `yaml:"nodes,omitempty"`
-	Strategy string   `yaml:"strategy,omitempty"`
-	Protocol string   `yaml:"protocol,omitempty"`
-	BindIP   string   `yaml:"bind_ip,omitempty"`
-	Ports    []string `yaml:"ports"`
+	Name     string   `yaml:"name" json:"name"`
+	Node     string   `yaml:"node,omitempty" json:"node,omitempty"`
+	Nodes    []string `yaml:"nodes,omitempty" json:"nodes,omitempty"`
+	Strategy string   `yaml:"strategy,omitempty" json:"strategy,omitempty"`
+	Protocol string   `yaml:"protocol,omitempty" json:"protocol,omitempty"`
+	BindIP   string   `yaml:"bind_ip,omitempty" json:"bind_ip,omitempty"`
+	Ports    []string `yaml:"ports" json:"ports"`
 }
 
 // PortMapping is a single expanded port forwarding entry.

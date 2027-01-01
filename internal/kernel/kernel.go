@@ -154,30 +154,47 @@ func Apply(cfg config.KernelTunnelConfig) error {
 		_ = runCmd("modprobe", "ipip")
 	}
 
-	keyStr := strconv.FormatUint(uint64(DeriveGREKey(cfg.Token, cfg.Slot)), 10)
+	greKey := cfg.GREKey
+	if greKey == 0 {
+		greKey = DeriveGREKey(cfg.Token, cfg.Slot)
+	}
+	keyStr := strconv.FormatUint(uint64(greKey), 10)
 	fouPortStr := strconv.Itoa(fouPort)
 
 	var err error
 	switch cfg.Method {
 	case "gre":
-		// Try with ignore-df first (prevents DF fragmentation drops on Iran links), fall back on older kernels
-		err = runCmd("ip", "tunnel", "add", ifName, "mode", "gre",
-			"local", cfg.LocalIP, "remote", cfg.RemoteIP, "ttl", "255", "key", keyStr, "ignore-df")
+		// Use ip link add type gre with nopmtudisc + ignore-df (avoids silent PMTU blackholes on Iran links),
+		// falling back gracefully on older kernels / iproute2 builds.
+		err = runCmd("ip", "link", "add", ifName, "type", "gre",
+			"local", cfg.LocalIP, "remote", cfg.RemoteIP, "ttl", "255", "key", keyStr, "nopmtudisc", "ignore-df")
+		if err != nil {
+			err = runCmd("ip", "link", "add", ifName, "type", "gre",
+				"local", cfg.LocalIP, "remote", cfg.RemoteIP, "ttl", "255", "key", keyStr)
+		}
 		if err != nil {
 			err = runCmd("ip", "tunnel", "add", ifName, "mode", "gre",
 				"local", cfg.LocalIP, "remote", cfg.RemoteIP, "ttl", "255", "key", keyStr)
 		}
 	case "ipip":
-		err = runCmd("ip", "tunnel", "add", ifName, "mode", "ipip",
+		err = runCmd("ip", "link", "add", ifName, "type", "ipip",
 			"local", cfg.LocalIP, "remote", cfg.RemoteIP, "ttl", "255")
+		if err != nil {
+			err = runCmd("ip", "tunnel", "add", ifName, "mode", "ipip",
+				"local", cfg.LocalIP, "remote", cfg.RemoteIP, "ttl", "255")
+		}
 	case "fou-gre":
-		_ = runCmd("ip", "fou", "add", "port", fouPortStr, "ipproto", "47")
-		err = runCmd("ip", "tunnel", "add", ifName, "mode", "gre",
+		if ferr := runCmd("ip", "fou", "add", "port", fouPortStr, "ipproto", "47"); ferr != nil && !strings.Contains(ferr.Error(), "File exists") {
+			// Continue anyway in case FOU receiver on this port already exists; ip link add will report if unsupported
+		}
+		err = runCmd("ip", "link", "add", ifName, "type", "gre",
 			"local", cfg.LocalIP, "remote", cfg.RemoteIP, "ttl", "255", "key", keyStr,
 			"encap", "fou", "encap-sport", "auto", "encap-dport", fouPortStr)
 	case "gue-ipip":
-		_ = runCmd("ip", "fou", "add", "port", fouPortStr, "gue")
-		err = runCmd("ip", "tunnel", "add", ifName, "mode", "ipip",
+		if ferr := runCmd("ip", "fou", "add", "port", fouPortStr, "gue"); ferr != nil && !strings.Contains(ferr.Error(), "File exists") {
+			// Continue anyway in case GUE receiver on this port already exists
+		}
+		err = runCmd("ip", "link", "add", ifName, "type", "ipip",
 			"local", cfg.LocalIP, "remote", cfg.RemoteIP, "ttl", "255",
 			"encap", "gue", "encap-sport", "auto", "encap-dport", fouPortStr)
 	}
@@ -259,6 +276,7 @@ func Remove(slot int, fouPort int) error {
 	comment := fmt.Sprintf("tpk-%d", slot)
 
 	_ = runCmd("ip", "link", "set", "dev", ifName, "down")
+	_ = runCmd("ip", "link", "del", ifName)
 	_ = runCmd("ip", "tunnel", "del", ifName)
 	if fouPort > 0 {
 		_ = runCmd("ip", "fou", "del", "port", strconv.Itoa(fouPort))

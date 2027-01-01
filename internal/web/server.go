@@ -1173,6 +1173,8 @@ func (s *Server) handleHubKernelApply(w http.ResponseWriter, r *http.Request) {
 		agentAddr = net.JoinHostPort(payload.Host, strconv.Itoa(payload.AgentPort))
 	}
 
+	greKey := kernel.DeriveGREKey(payload.Token, slot)
+
 	// 1. Configure Foreign side automatically via authenticated Agent API
 	foreignApplied := false
 	if agentAddr != "" {
@@ -1184,6 +1186,7 @@ func (s *Server) handleHubKernelApply(w http.ResponseWriter, r *http.Request) {
 			LocalIP:  payload.Host,
 			RemoteIP: iranIP,
 			Token:    payload.Token,
+			GREKey:   greKey,
 			FOUPort:  fouPort,
 			MTU:      mtu,
 		}
@@ -1205,6 +1208,7 @@ func (s *Server) handleHubKernelApply(w http.ResponseWriter, r *http.Request) {
 		RemoteIP:  payload.Host,
 		AgentAddr: agentAddr,
 		Token:     payload.Token,
+		GREKey:    greKey,
 		FOUPort:   fouPort,
 		MTU:       mtu,
 		Protocol:  proto,

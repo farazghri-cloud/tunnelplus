@@ -254,6 +254,7 @@ func RunKernelBenchmark(ctx context.Context, iranIP string, payload protocol.Pai
 		}
 		pr := kernel.ProbeResult{Method: method, Tag: kernel.MethodTag(method)}
 
+		greKey := kernel.DeriveGREKey(payload.Token, probeSlot)
 		foreignCfg := config.KernelTunnelConfig{
 			ID:       "probe",
 			Method:   method,
@@ -262,6 +263,7 @@ func RunKernelBenchmark(ctx context.Context, iranIP string, payload protocol.Pai
 			LocalIP:  payload.Host,
 			RemoteIP: iranIP,
 			Token:    payload.Token,
+			GREKey:   greKey,
 			FOUPort:  probeFOUPort,
 		}
 		body, _ := json.Marshal(map[string]any{"tunnel": foreignCfg, "persist": false})
@@ -279,6 +281,7 @@ func RunKernelBenchmark(ctx context.Context, iranIP string, payload protocol.Pai
 			LocalIP:  iranIP,
 			RemoteIP: payload.Host,
 			Token:    payload.Token,
+			GREKey:   greKey,
 			FOUPort:  probeFOUPort,
 		}
 		if err := kernel.Apply(iranCfg); err != nil {

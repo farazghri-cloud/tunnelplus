@@ -324,6 +324,15 @@ func (n *Node) runDirectLoop(ctx context.Context) error {
 // ApplyKernelTunnel configures a Linux kernel direct tunnel (GRE/IPIP/FOU-GRE/GUE-IPIP) on this Foreign Node.
 func (n *Node) ApplyKernelTunnel(kt config.KernelTunnelConfig, persist bool) error {
 	kt.Role = "foreign"
+	if kt.GREKey == 0 {
+		tok := kt.Token
+		if tok == "" {
+			n.cfgMu.RLock()
+			tok = n.cfg.Token
+			n.cfgMu.RUnlock()
+		}
+		kt.GREKey = kernel.DeriveGREKey(tok, kt.Slot)
+	}
 	if err := kernel.Apply(kt); err != nil {
 		return err
 	}

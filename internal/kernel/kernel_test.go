@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/farazghri-cloud/tunnelplus/internal/config"
@@ -49,5 +50,31 @@ func TestKernelHelpersAndValidation(t *testing.T) {
 	}
 	if err := ValidateConfig(config.KernelTunnelConfig{Method: "gre", Role: "iran", Slot: 1, LocalIP: "1.1.1.1; rm -rf /", RemoteIP: "2.2.2.2"}); err == nil {
 		t.Fatal("expected error for malformed IP")
+	}
+
+	// Ensure GREKey survives JSON transport to Foreign Agent while Token stays hidden from UI JSON
+	sent := config.KernelTunnelConfig{
+		ID:       "probe",
+		Method:   "gre",
+		Role:     "foreign",
+		Slot:     250,
+		LocalIP:  "185.162.233.53",
+		RemoteIP: "212.108.97.224",
+		Token:    "super-secret-token",
+		GREKey:   DeriveGREKey("super-secret-token", 250),
+	}
+	raw, err := json.Marshal(sent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var recv config.KernelTunnelConfig
+	if err := json.Unmarshal(raw, &recv); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if recv.Token != "" {
+		t.Fatalf("expected Token to stay omitted from JSON, got %q", recv.Token)
+	}
+	if recv.GREKey != sent.GREKey || recv.GREKey == 0 {
+		t.Fatalf("GREKey mismatch across JSON: got %d, want %d", recv.GREKey, sent.GREKey)
 	}
 }

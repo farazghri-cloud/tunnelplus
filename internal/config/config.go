@@ -95,6 +95,7 @@ type KernelTunnelConfig struct {
 	RemoteIP  string   `yaml:"remote_ip" json:"remote_ip"`
 	AgentAddr string   `yaml:"agent_addr,omitempty" json:"agent_addr,omitempty"`
 	Token     string   `yaml:"token,omitempty" json:"-"`
+	GREKey    uint32   `yaml:"gre_key,omitempty" json:"gre_key,omitempty"`
 	FOUPort   int      `yaml:"fou_port,omitempty" json:"fou_port,omitempty"`
 	MTU       int      `yaml:"mtu,omitempty" json:"mtu,omitempty"`
 	Protocol  string   `yaml:"protocol,omitempty" json:"protocol,omitempty"` // tcp | udp | both

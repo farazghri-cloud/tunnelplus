@@ -1212,12 +1212,11 @@ func (h *Hub) serveTCPListener(ctx context.Context, ln net.Listener, al *activeL
 }
 
 func (h *Hub) handleTCPClient(ctx context.Context, clientConn net.Conn, m *config.PortMapping) {
+	// Keep TCP window auto-tuning enabled on client sockets (do NOT set fixed SO_RCVBUF/SO_SNDBUF)
 	if tc, ok := clientConn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(15 * time.Second)
-		_ = tc.SetReadBuffer(256 * 1024)
-		_ = tc.SetWriteBuffer(256 * 1024)
 	}
 
 	entry, ps, stream, err := h.openStreamForMapping(ctx, m, protocol.StreamTypeTCP)

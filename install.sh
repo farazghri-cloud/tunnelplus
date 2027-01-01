@@ -139,16 +139,17 @@ EOF
 }
 
 optimize_sysctl() {
-    log_info "Applying Ubuntu low-latency BBR & high-concurrency kernel optimizations..."
+    log_info "Applying Ubuntu low-latency BBR & high-upload kernel optimizations..."
     cat > /etc/sysctl.d/99-tunnelplus.conf <<'EOF'
 net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
-net.core.rmem_max = 33554432
-net.core.wmem_max = 33554432
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
 net.core.optmem_max = 65536
-net.ipv4.tcp_rmem = 4096 87380 33554432
-net.ipv4.tcp_wmem = 4096 65536 33554432
-net.ipv4.tcp_notsent_lowat = 16384
+net.ipv4.tcp_rmem = 4096 87380 16777216
+net.ipv4.tcp_wmem = 4096 65536 16777216
+net.ipv4.tcp_notsent_lowat = 131072
+net.ipv4.tcp_fin_timeout = 15
 net.core.netdev_max_backlog = 32768
 net.core.somaxconn = 32768
 net.ipv4.tcp_max_syn_backlog = 32768
@@ -156,12 +157,12 @@ net.ipv4.tcp_max_tw_buckets = 2000000
 net.ipv4.tcp_tw_reuse = 1
 net.ipv4.ip_local_port_range = 10000 65535
 net.ipv4.tcp_fastopen = 3
-net.ipv4.tcp_mtu_probing = 1
+net.ipv4.tcp_mtu_probing = 2
 net.ipv4.tcp_slow_start_after_idle = 0
 fs.file-max = 1048576
 EOF
     sysctl --system >/dev/null 2>&1 || true
-    log_ok "Low-latency BBR & anti-bufferbloat sysctl tuning applied."
+    log_ok "Low-latency BBR & high-upload sysctl tuning applied."
 }
 
 detect_public_ip() {

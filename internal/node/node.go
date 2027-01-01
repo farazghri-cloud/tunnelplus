@@ -499,8 +499,6 @@ func (n *Node) handleTCPStream(ctx context.Context, stream net.Conn, targetAddr 
 		_ = tc.SetNoDelay(true)
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(15 * time.Second)
-		_ = tc.SetReadBuffer(256 * 1024)
-		_ = tc.SetWriteBuffer(256 * 1024)
 	}
 
 	if !fastOpen {

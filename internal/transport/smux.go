@@ -15,8 +15,8 @@ func defaultSmuxConfig() *smux.Config {
 	cfg.KeepAliveInterval = 15 * time.Second
 	cfg.KeepAliveTimeout = 45 * time.Second
 	cfg.MaxFrameSize = 32768
-	cfg.MaxReceiveBuffer = 16 * 1024 * 1024
-	cfg.MaxStreamBuffer = 2 * 1024 * 1024
+	cfg.MaxReceiveBuffer = 8 * 1024 * 1024
+	cfg.MaxStreamBuffer = 512 * 1024
 	return cfg
 }
 

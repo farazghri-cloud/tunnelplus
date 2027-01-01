@@ -41,7 +41,8 @@ type directPoolServer struct {
 }
 
 func newDirectPoolServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSession SessionHandler) (*directPoolServer, error) {
-	rawLn, err := listenTunedTCP(cfg.Listen)
+	// Use listenStreamTCP (no fixed SO_SNDBUF/SO_RCVBUF) so Linux BBR auto-tuning stays active across thousands of 1-to-1 sockets.
+	rawLn, err := listenStreamTCP(cfg.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("%s listen %s: %w", cfg.Transport, cfg.Listen, err)
 	}
@@ -59,8 +60,8 @@ func newDirectPoolServer(cfg *config.Config, cert tls.Certificate, allow AllowFu
 		s.tlsCfg = tpcrypto.BuildHubTLSConfig(cert, []string{"http/1.1"})
 		s.rawLn = tls.NewListener(rawLn, s.tlsCfg)
 		s.upgrader = websocket.Upgrader{
-			ReadBufferSize:  64 * 1024,
-			WriteBufferSize: 64 * 1024,
+			ReadBufferSize:  16 * 1024,
+			WriteBufferSize: 16 * 1024,
 			WriteBufferPool: wsWriteBufPool,
 			CheckOrigin:     func(_ *http.Request) bool { return true },
 		}
@@ -566,11 +567,11 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 	case config.TransportUTLSWSSDirect:
 		dialer := &websocket.Dialer{
 			NetDialTLSContext: func(dctx context.Context, _, addr string) (net.Conn, error) {
-				return dialUTLSConn(dctx, addr, cfg.TLS)
+				return dialUTLSStreamConn(dctx, addr, cfg.TLS)
 			},
 			HandshakeTimeout: 10 * time.Second,
-			ReadBufferSize:   64 * 1024,
-			WriteBufferSize:  64 * 1024,
+			ReadBufferSize:   16 * 1024,
+			WriteBufferSize:  16 * 1024,
 			WriteBufferPool:  wsWriteBufPool,
 		}
 		headers := http.Header{}
@@ -586,7 +587,7 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 		conn = newWSConn(ws)
 
 	case config.TransportUTLSDirect:
-		conn, err = dialUTLSConn(ctx, cfg.HubAddr, cfg.TLS)
+		conn, err = dialUTLSStreamConn(ctx, cfg.HubAddr, cfg.TLS)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -597,7 +598,7 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 		if derr != nil {
 			return nil, 0, fmt.Errorf("tcp-direct dial %s: %w", cfg.HubAddr, derr)
 		}
-		tuneTCPConn(rawConn)
+		tuneStreamTCPConn(rawConn)
 		_ = rawConn.SetDeadline(time.Now().Add(8 * time.Second))
 		encConn, aerr := newAEADConn(rawConn, cfg.Token, false)
 		if aerr != nil {
@@ -612,7 +613,7 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 		if derr != nil {
 			return nil, 0, fmt.Errorf("raw-direct dial %s: %w", cfg.HubAddr, derr)
 		}
-		tuneTCPConn(rawConn)
+		tuneStreamTCPConn(rawConn)
 		conn = rawConn
 
 	default:

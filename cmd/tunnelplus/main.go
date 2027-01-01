@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -23,7 +25,7 @@ import (
 )
 
 var (
-	version = "2.4.0"
+	version = "2.4.1"
 	commit  = "dev"
 )
 
@@ -101,7 +103,41 @@ Commands:
 `)
 }
 
+func tuneGoMemoryLimit() {
+	if os.Getenv("GOMEMLIMIT") != "" {
+		return
+	}
+	data, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "MemTotal:") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				kb, err := strconv.ParseInt(fields[1], 10, 64)
+				if err == nil && kb > 0 {
+					// Cap Go heap at 50% of system RAM (min 256 MiB) so Linux kernel always keeps
+					// generous headroom for BBR TCP send/receive buffers without entering tcp_mem pressure.
+					limit := (kb * 1024) / 2
+					const minLimit = 256 * 1024 * 1024
+					if limit < minLimit {
+						limit = minLimit
+					}
+					debug.SetMemoryLimit(limit)
+					if os.Getenv("GOGC") == "" {
+						debug.SetGCPercent(60)
+					}
+					log.Printf("[runtime] auto-tuned GOMEMLIMIT=%d MiB (50%% of %d MiB RAM)", limit/(1024*1024), kb/1024)
+				}
+			}
+			break
+		}
+	}
+}
+
 func cmdRun(args []string) error {
+	tuneGoMemoryLimit()
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	cfgPath := fs.String("c", "/etc/tunnelplus/config.yaml", "Path to YAML configuration file")
 	if err := fs.Parse(args); err != nil {

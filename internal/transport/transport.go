@@ -121,7 +121,7 @@ func defaultYamuxConfig() *yamux.Config {
 	cfg.EnableKeepAlive = true
 	cfg.KeepAliveInterval = 20 * time.Second
 	cfg.ConnectionWriteTimeout = 20 * time.Second
-	cfg.MaxStreamWindowSize = 4 * 1024 * 1024 // 4 MiB for high-BDP Iran<->Europe links
+	cfg.MaxStreamWindowSize = 1 * 1024 * 1024 // 1 MiB balanced for 2GB+ VPS & high-BDP links
 	cfg.StreamOpenTimeout = 15 * time.Second
 	cfg.StreamCloseTimeout = 15 * time.Second
 	cfg.LogOutput = os.Stderr
@@ -260,6 +260,7 @@ func (p *peekConn) DrainReadBuffer() []byte {
 
 type tunedTCPListener struct {
 	net.Listener
+	isMux bool
 }
 
 func listenTunedTCP(addr string) (net.Listener, error) {
@@ -267,24 +268,48 @@ func listenTunedTCP(addr string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &tunedTCPListener{Listener: ln}, nil
+	return &tunedTCPListener{Listener: ln, isMux: true}, nil
+}
+
+func listenStreamTCP(addr string) (net.Listener, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return &tunedTCPListener{Listener: ln, isMux: false}, nil
 }
 
 func (l *tunedTCPListener) Accept() (net.Conn, error) {
 	c, err := l.Listener.Accept()
 	if err == nil {
-		tuneTCPConn(c)
+		if l.isMux {
+			tuneTCPConn(c)
+		} else {
+			tuneStreamTCPConn(c)
+		}
 	}
 	return c, err
 }
 
+// tuneTCPConn tunes long-lived multiplexed backbone sockets (4-24 per peer).
 func tuneTCPConn(c net.Conn) {
 	if tc, ok := c.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(15 * time.Second)
-		_ = tc.SetReadBuffer(4 * 1024 * 1024)
-		_ = tc.SetWriteBuffer(4 * 1024 * 1024)
+		_ = tc.SetReadBuffer(2 * 1024 * 1024)
+		_ = tc.SetWriteBuffer(2 * 1024 * 1024)
+	}
+}
+
+// tuneStreamTCPConn tunes 1-to-1 per-user sockets WITHOUT calling SetReadBuffer/SetWriteBuffer
+// so Linux BBR dynamic TCP window auto-tuning stays enabled and thousands of concurrent sockets
+// never trigger kernel tcp_mem upload pressure!
+func tuneStreamTCPConn(c net.Conn) {
+	if tc, ok := c.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+		_ = tc.SetKeepAlive(true)
+		_ = tc.SetKeepAlivePeriod(15 * time.Second)
 	}
 }
 

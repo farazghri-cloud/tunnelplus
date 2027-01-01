@@ -47,12 +47,26 @@ func buildUTLSConfig(cfg config.TLSConfig) *utls.Config {
 // dialUTLSConn establishes a TCP connection and performs a genuine Google Chrome TLS handshake
 // (JA3/JA4 + GREASE extensions via uTLS) to defeat TLS fingerprint DPI throttling.
 func dialUTLSConn(ctx context.Context, addr string, tlsCfg config.TLSConfig) (net.Conn, error) {
+	return dialUTLSConnWithTune(ctx, addr, tlsCfg, true)
+}
+
+// dialUTLSStreamConn is identical to dialUTLSConn but preserves Linux TCP window auto-tuning
+// for high-concurrency 1-to-1 direct connections (thousands of concurrent sockets).
+func dialUTLSStreamConn(ctx context.Context, addr string, tlsCfg config.TLSConfig) (net.Conn, error) {
+	return dialUTLSConnWithTune(ctx, addr, tlsCfg, false)
+}
+
+func dialUTLSConnWithTune(ctx context.Context, addr string, tlsCfg config.TLSConfig, isMux bool) (net.Conn, error) {
 	nd := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}
 	rawConn, err := nd.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
-	tuneTCPConn(rawConn)
+	if isMux {
+		tuneTCPConn(rawConn)
+	} else {
+		tuneStreamTCPConn(rawConn)
+	}
 
 	uConn := utls.UClient(rawConn, buildUTLSConfig(tlsCfg), utls.HelloChrome_Auto)
 	hsCtx, cancel := context.WithTimeout(ctx, 12*time.Second)

@@ -132,6 +132,7 @@ apply_all() {
     done
 
     # Bring up configured GRE tunnels
+    local kind id slot role local_ip remote_ip mtu proto listen_spec target_port
     while IFS='|' read -r kind id slot role local_ip remote_ip mtu; do
         [[ "${kind}" == "TUN" ]] || continue
         local dev="tpgre${slot}"

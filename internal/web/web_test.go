@@ -132,8 +132,8 @@ func TestSmartAutoBenchmarkAndRemoteApply(t *testing.T) {
 	if !agentUsed {
 		t.Fatal("expected Foreign Agent API to be reachable and used for multi-protocol benchmark")
 	}
-	if len(results) != 12 {
-		t.Fatalf("expected 12 transport benchmark results, got %d", len(results))
+	if len(results) != 15 {
+		t.Fatalf("expected 15 transport benchmark results, got %d", len(results))
 	}
 
 	recCount := 0
@@ -152,11 +152,39 @@ func TestSmartAutoBenchmarkAndRemoteApply(t *testing.T) {
 		t.Fatalf("expected exactly 1 recommended transport, got %d", recCount)
 	}
 
-	// Verify 1-click remote apply switches Foreign Node permanently to utls-wss-direct
-	if err := web.ApplyRemoteTransport(ctx, panelSrv.Addr(), token, config.TransportUTLSWSSDirect, "aparat.com", "/api/v2/stream"); err != nil {
-		t.Fatalf("ApplyRemoteTransport: %v", err)
+	// Verify 1-click remote apply switches Foreign Node primary port permanently to utls-wss-direct
+	if err := web.ApplyRemoteTransport(ctx, panelSrv.Addr(), token, tunPort, config.TransportUTLSWSSDirect, "aparat.com", "/api/v2/stream"); err != nil {
+		t.Fatalf("ApplyRemoteTransport primary: %v", err)
 	}
 	if got := nObj.Snapshot().Transport; got != config.TransportUTLSWSSDirect {
 		t.Fatalf("expected node transport %q after apply, got %q", config.TransportUTLSWSSDirect, got)
+	}
+
+	// Verify independent extra listener (Multi-Iran isolation: Iran-2 WireGuard never touches Iran-1 primary port!)
+	exLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen extra: %v", err)
+	}
+	extraPort := exLn.Addr().(*net.TCPAddr).Port
+	_ = exLn.Close()
+
+	exSnap, err := nObj.AddExtraListener("wg-extra", extraPort, config.TransportWSDirect, "aparat.com", "/api/v2/stream")
+	if err != nil {
+		t.Fatalf("AddExtraListener: %v", err)
+	}
+	if exSnap.Port != extraPort || exSnap.PairingCode == "" {
+		t.Fatalf("unexpected extra listener snapshot: %+v", exSnap)
+	}
+
+	// Switch ONLY extraPort via Agent API -> primary port MUST stay utls-wss-direct!
+	if err := web.ApplyRemoteTransport(ctx, panelSrv.Addr(), token, extraPort, config.TransportUDPObfs, "aparat.com", "/api/v2/stream"); err != nil {
+		t.Fatalf("ApplyRemoteTransport extra: %v", err)
+	}
+	snapAfter := nObj.Snapshot()
+	if snapAfter.Transport != config.TransportUTLSWSSDirect {
+		t.Fatalf("primary transport was disrupted! got %q, want %q", snapAfter.Transport, config.TransportUTLSWSSDirect)
+	}
+	if len(snapAfter.ExtraListeners) != 1 || snapAfter.ExtraListeners[0].Transport != config.TransportUDPObfs {
+		t.Fatalf("extra listener did not switch cleanly: %+v", snapAfter.ExtraListeners)
 	}
 }

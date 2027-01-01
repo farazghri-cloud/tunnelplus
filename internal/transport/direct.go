@@ -72,6 +72,21 @@ func newDirectPoolServer(cfg *config.Config, cert tls.Certificate, allow AllowFu
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       60 * time.Second,
 		}
+	case config.TransportWSDirect:
+		// Plain HTTP/1.1 WebSocket + Zero-Alloc AES-256-GCM (NO TLS handshake — bypasses TLS-blocking Iran ISPs!)
+		s.upgrader = websocket.Upgrader{
+			ReadBufferSize:  16 * 1024,
+			WriteBufferSize: 16 * 1024,
+			WriteBufferPool: wsWriteBufPool,
+			CheckOrigin:     func(_ *http.Request) bool { return true },
+		}
+		mux := http.NewServeMux()
+		mux.HandleFunc("/", s.handleWSSHTTP)
+		s.httpSrv = &http.Server{
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
 	case config.TransportUTLSDirect:
 		s.tlsCfg = tpcrypto.BuildHubTLSConfig(cert, []string{"http/1.1"})
 	case config.TransportTCPDirect, config.TransportRawDirect:
@@ -156,7 +171,16 @@ func (s *directPoolServer) handleWSSHTTP(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return
 	}
-	conn := newWSConn(ws)
+	var conn net.Conn = newWSConn(ws)
+	if s.cfg.Transport == config.TransportWSDirect {
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		encConn, aerr := newAEADConn(conn, s.cfg.Token, true)
+		if aerr != nil {
+			_ = conn.Close()
+			return
+		}
+		conn = encConn
+	}
 	s.finishHandshakeAndDispatch(conn, r.RemoteAddr)
 }
 
@@ -585,6 +609,40 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 			return nil, 0, fmt.Errorf("utls-wss-direct dial %s: %w", cfg.HubAddr, werr)
 		}
 		conn = newWSConn(ws)
+
+	case config.TransportWSDirect:
+		dialer := &websocket.Dialer{
+			NetDialContext: func(dctx context.Context, network, addr string) (net.Conn, error) {
+				nd := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}
+				c, derr := nd.DialContext(dctx, network, addr)
+				if derr == nil {
+					tuneStreamTCPConn(c)
+				}
+				return c, derr
+			},
+			HandshakeTimeout: 8 * time.Second,
+			ReadBufferSize:   16 * 1024,
+			WriteBufferSize:  16 * 1024,
+			WriteBufferPool:  wsWriteBufPool,
+		}
+		headers := http.Header{}
+		headers.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+		if cfg.TLS.SNI != "" {
+			headers.Set("Host", cfg.TLS.SNI)
+		}
+		urlStr := fmt.Sprintf("ws://%s%s", cfg.HubAddr, cfg.WSPath)
+		ws, _, werr := dialer.DialContext(ctx, urlStr, headers)
+		if werr != nil {
+			return nil, 0, fmt.Errorf("ws-direct dial %s: %w", cfg.HubAddr, werr)
+		}
+		wsC := newWSConn(ws)
+		_ = wsC.SetDeadline(time.Now().Add(8 * time.Second))
+		encConn, aerr := newAEADConn(wsC, cfg.Token, false)
+		if aerr != nil {
+			_ = wsC.Close()
+			return nil, 0, fmt.Errorf("ws-direct aead setup: %w", aerr)
+		}
+		conn = encConn
 
 	case config.TransportUTLSDirect:
 		conn, err = dialUTLSStreamConn(ctx, cfg.HubAddr, cfg.TLS)

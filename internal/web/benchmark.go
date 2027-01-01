@@ -34,6 +34,12 @@ type BenchmarkResult struct {
 
 func transportTag(tr string) string {
 	switch tr {
+	case config.TransportUDPObfs:
+		return "🛡️ WireGuard Turbo: Stateless Obfuscated UDP (فقط UDP)"
+	case config.TransportKCPFast:
+		return "⚡ WireGuard + TCP: Turbo UDP KCP (5ms, Zero FEC Bloat)"
+	case config.TransportWSDirect:
+		return "⚡ 1-to-1 HTTP WS + AES-256-GCM (بدون TLS — ضد فیلتر TLS)"
 	case config.TransportUTLSWSSDirect:
 		return "⚡ 1-to-1 Chrome uTLS + WS (Zero-HoL, Best Anti-DPI)"
 	case config.TransportUTLSDirect:
@@ -49,7 +55,7 @@ func transportTag(tr string) string {
 	case config.TransportH2:
 		return "Mux: HTTP/2 gRPC + Chrome uTLS"
 	case config.TransportKCP:
-		return "UDP: KCP + FEC + AES-256"
+		return "UDP: KCP + FEC (10+3) + AES-256"
 	case config.TransportQUIC:
 		return "UDP: QUIC / HTTP3 (0-RTT)"
 	case config.TransportWSS:
@@ -63,19 +69,22 @@ func transportTag(tr string) string {
 	}
 }
 
-// RunBenchmark tests all 12 supported transports between the Iran Hub and a Foreign Node,
+// RunBenchmark tests all 15 supported transports between the Iran Hub and a Foreign Node,
 // measuring real handshake, RTT latency (3x ping), and 4-stream parallel throughput (1 MiB total).
 func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]BenchmarkResult, bool) {
 	allTransports := []string{
 		config.TransportUTLSWSSDirect,
 		config.TransportUTLSDirect,
+		config.TransportWSDirect,
 		config.TransportRawDirect,
 		config.TransportTCPDirect,
+		config.TransportUDPObfs,
+		config.TransportKCPFast,
+		config.TransportQUIC,
+		config.TransportKCP,
 		config.TransportUTLSWSS,
 		config.TransportUTLSTLS,
 		config.TransportH2,
-		config.TransportKCP,
-		config.TransportQUIC,
 		config.TransportWSS,
 		config.TransportTLS,
 		config.TransportTCP,
@@ -91,11 +100,12 @@ func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]Bench
 	}
 
 	if agentReachable {
-		// Always restore Foreign Node's saved transport after probing finishes
+		// Always restore ONLY this target port's saved transport after probing finishes
 		defer func() {
 			rCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = callForeignAgent(rCtx, agentAddr, payload.Token, "/api/agent/restore", nil)
+			rBody, _ := json.Marshal(map[string]any{"port": payload.Port})
+			_ = callForeignAgent(rCtx, agentAddr, payload.Token, "/api/agent/restore", rBody)
 		}()
 	}
 
@@ -106,7 +116,8 @@ func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]Bench
 		}
 
 		if agentReachable {
-			body, _ := json.Marshal(map[string]string{
+			body, _ := json.Marshal(map[string]any{
+				"port":      payload.Port,
 				"transport": tr,
 				"sni":       payload.SNI,
 				"ws_path":   payload.WSPath,
@@ -145,12 +156,13 @@ func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]Bench
 }
 
 // ApplyRemoteTransport instructs a Foreign Node's authenticated Agent API to permanently switch
-// to the chosen transport and save its config.yaml.
-func ApplyRemoteTransport(ctx context.Context, agentAddr, token, tr, sni, wsPath string) error {
+// a specific listener port (0 = primary) to the chosen transport and save its config.yaml.
+func ApplyRemoteTransport(ctx context.Context, agentAddr, token string, port int, tr, sni, wsPath string) error {
 	if agentAddr == "" {
 		return nil
 	}
-	body, _ := json.Marshal(map[string]string{
+	body, _ := json.Marshal(map[string]any{
+		"port":      port,
 		"transport": tr,
 		"sni":       sni,
 		"ws_path":   wsPath,
@@ -331,10 +343,16 @@ func markRecommended(results []BenchmarkResult) {
 			bonus = 11.0 // Zero-HoL 1-to-1 Chrome uTLS + WS (best DPI + per-flow speed)
 		case config.TransportUTLSDirect:
 			bonus = 10.5 // Zero-HoL 1-to-1 Chrome uTLS 1.3 (zero WS overhead)
+		case config.TransportWSDirect:
+			bonus = 10.2 // Zero-HoL 1-to-1 HTTP WS + AES-256-GCM (bypasses TLS blocking)
 		case config.TransportRawDirect:
 			bonus = 10.0 // Zero-Copy Linux splice(2) max raw speed
+		case config.TransportKCPFast:
+			bonus = 9.5 // Low-latency 5ms UDP KCP (WireGuard + TCP)
 		case config.TransportTCPDirect:
 			bonus = 9.0 // Zero-HoL 1-to-1 AES-256-GCM
+		case config.TransportUDPObfs:
+			bonus = 8.5 // Stateless Obfuscated UDP (dedicated WireGuard / UDP routes)
 		case config.TransportUTLSWSS:
 			bonus = 7.0
 		case config.TransportH2:

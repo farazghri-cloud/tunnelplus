@@ -70,13 +70,17 @@ func NewServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSess
 	case config.TransportH2:
 		return newH2Server(cfg, cert, allow, onSession)
 	case config.TransportKCP:
-		return newKCPServer(cfg, allow, onSession)
+		return newKCPServer(cfg, allow, onSession, false)
+	case config.TransportKCPFast:
+		return newKCPServer(cfg, allow, onSession, true)
 	case config.TransportQUIC:
 		return newQUICServer(cfg, cert, allow, onSession)
 	case config.TransportTCP:
 		return newTCPAEADServer(cfg, allow, onSession)
-	case config.TransportUTLSWSSDirect, config.TransportUTLSDirect, config.TransportTCPDirect, config.TransportRawDirect:
+	case config.TransportUTLSWSSDirect, config.TransportUTLSDirect, config.TransportTCPDirect, config.TransportRawDirect, config.TransportWSDirect:
 		return newDirectPoolServer(cfg, cert, allow, onSession)
+	case config.TransportUDPObfs:
+		return newUDPObfsServer(cfg, allow, onSession)
 	default:
 		return nil, fmt.Errorf("unsupported transport: %s", cfg.Transport)
 	}
@@ -96,13 +100,17 @@ func Dial(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSession,
 	case config.TransportH2:
 		return dialH2(ctx, cfg, poolSlot)
 	case config.TransportKCP:
-		return dialKCP(ctx, cfg, poolSlot)
+		return dialKCP(ctx, cfg, poolSlot, false)
+	case config.TransportKCPFast:
+		return dialKCP(ctx, cfg, poolSlot, true)
 	case config.TransportQUIC:
 		return dialQUIC(ctx, cfg, poolSlot)
 	case config.TransportTCP:
 		return dialTCPAEAD(ctx, cfg, poolSlot)
-	case config.TransportUTLSWSSDirect, config.TransportUTLSDirect, config.TransportTCPDirect, config.TransportRawDirect:
+	case config.TransportUTLSWSSDirect, config.TransportUTLSDirect, config.TransportTCPDirect, config.TransportRawDirect, config.TransportWSDirect:
 		return dialDirectPool(ctx, cfg, poolSlot)
+	case config.TransportUDPObfs:
+		return dialUDPObfs(ctx, cfg, poolSlot)
 	default:
 		return nil, fmt.Errorf("unsupported transport: %s", cfg.Transport)
 	}

@@ -30,6 +30,9 @@ const (
 	TransportUTLSDirect    = "utls-direct"
 	TransportTCPDirect     = "tcp-direct"
 	TransportRawDirect     = "raw-direct"
+	TransportWSDirect      = "ws-direct"
+	TransportKCPFast       = "kcp-fast"
+	TransportUDPObfs       = "udp-obfs"
 
 	StrategyFailover   = "failover"
 	StrategyLeastRTT   = "least-rtt"
@@ -62,17 +65,28 @@ type Config struct {
 	Routes       []RouteConfig `yaml:"routes,omitempty"`
 
 	// Node-specific settings (Foreign server)
-	NodeID       string   `yaml:"node_id,omitempty"`
-	HubAddr      string   `yaml:"hub_addr,omitempty"`
-	PoolSize     int      `yaml:"pool_size,omitempty"`
-	ReconnectMin Duration `yaml:"reconnect_min,omitempty"`
-	ReconnectMax Duration `yaml:"reconnect_max,omitempty"`
+	NodeID         string               `yaml:"node_id,omitempty"`
+	HubAddr        string               `yaml:"hub_addr,omitempty"`
+	PoolSize       int                  `yaml:"pool_size,omitempty"`
+	ReconnectMin   Duration             `yaml:"reconnect_min,omitempty"`
+	ReconnectMax   Duration             `yaml:"reconnect_max,omitempty"`
+	ExtraListeners []NodeListenerConfig `yaml:"extra_listeners,omitempty"`
 
 	// Built-in Web Dashboard & Agent API (both Iran Hub and Foreign Node)
 	Panel PanelConfig `yaml:"panel,omitempty"`
 
 	// Common forwarding timeouts
 	UDPTimeout Duration `yaml:"udp_timeout,omitempty"`
+}
+
+// NodeListenerConfig defines an additional independent Direct-Mode listener on a Foreign Node
+// so multiple Iran servers (e.g. V2Ray on Iran-1 + WireGuard on Iran-2) never interfere!
+type NodeListenerConfig struct {
+	ID        string `yaml:"id" json:"id"`
+	Listen    string `yaml:"listen" json:"listen"`
+	Transport string `yaml:"transport" json:"transport"`
+	WSPath    string `yaml:"ws_path,omitempty" json:"ws_path,omitempty"`
+	SNI       string `yaml:"sni,omitempty" json:"sni,omitempty"`
 }
 
 // PanelConfig configures the embedded Web Dashboard and authenticated Agent API.
@@ -331,12 +345,13 @@ func (c *Config) ApplyDefaults() {
 	}
 }
 
-// IsValidTransport reports whether name is one of the 12 supported TunnelPlus transports.
+// IsValidTransport reports whether name is one of the 15 supported TunnelPlus transports.
 func IsValidTransport(name string) bool {
 	switch name {
 	case TransportWSS, TransportTLS, TransportQUIC, TransportTCP,
 		TransportUTLSWSS, TransportUTLSTLS, TransportH2, TransportKCP,
-		TransportUTLSWSSDirect, TransportUTLSDirect, TransportTCPDirect, TransportRawDirect:
+		TransportUTLSWSSDirect, TransportUTLSDirect, TransportTCPDirect, TransportRawDirect,
+		TransportWSDirect, TransportKCPFast, TransportUDPObfs:
 		return true
 	default:
 		return false
@@ -347,7 +362,8 @@ func IsValidTransport(name string) bool {
 // (zero Head-of-Line blocking, independent per-stream BBR flow).
 func IsDirectPoolTransport(name string) bool {
 	switch name {
-	case TransportUTLSWSSDirect, TransportUTLSDirect, TransportTCPDirect, TransportRawDirect:
+	case TransportUTLSWSSDirect, TransportUTLSDirect, TransportTCPDirect, TransportRawDirect,
+		TransportWSDirect, TransportUDPObfs:
 		return true
 	default:
 		return false

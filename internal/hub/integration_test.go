@@ -421,8 +421,10 @@ func TestEndToEndDirectModeAllTransports(t *testing.T) {
 	transports := []string{
 		config.TransportUTLSWSSDirect,
 		config.TransportUTLSDirect,
+		config.TransportWSDirect,
 		config.TransportRawDirect,
 		config.TransportTCPDirect,
+		config.TransportKCPFast,
 		config.TransportUTLSWSS,
 		config.TransportUTLSTLS,
 		config.TransportH2,
@@ -438,6 +440,9 @@ func TestEndToEndDirectModeAllTransports(t *testing.T) {
 			runDirectMultiNodeScenario(t, tr)
 		})
 	}
+	t.Run(config.TransportUDPObfs, func(t *testing.T) {
+		runUDPObfsWireGuardScenario(t)
+	})
 }
 
 func runDirectMultiNodeScenario(t *testing.T, tr string) {
@@ -452,7 +457,7 @@ func runDirectMultiNodeScenario(t *testing.T, tr string) {
 	defer stopDeUDP()
 
 	var deListenPort, nlListenPort int
-	if tr == config.TransportQUIC || tr == config.TransportKCP {
+	if tr == config.TransportQUIC || tr == config.TransportKCP || tr == config.TransportKCPFast || tr == config.TransportUDPObfs {
 		deListenPort = getFreeUDPPort(t)
 		nlListenPort = getFreeUDPPort(t)
 	} else {
@@ -728,5 +733,86 @@ func TestAutoPoolComputationAndLiveZeroDowntimeScaling(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("hub did not shut down cleanly")
+	}
+}
+
+func runUDPObfsWireGuardScenario(t *testing.T) {
+	dir := t.TempDir()
+	token := "2233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011"
+	wgUDPAddr, stopWG := startUDPEcho(t, "WG-OBFS:")
+	defer stopWG()
+
+	nodePort := getFreeUDPPort(t)
+	nodeListen := fmt.Sprintf("127.0.0.1:%d", nodePort)
+	iranPortUDP := getFreeUDPPort(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	nodeCfg := &config.Config{
+		Mode:      config.ModeNode,
+		NodeID:    "wg-obfs-1",
+		Listen:    nodeListen,
+		Transport: config.TransportUDPObfs,
+		Token:     token,
+		TLS: config.TLSConfig{
+			CertFile: filepath.Join(dir, "wg.crt"),
+			KeyFile:  filepath.Join(dir, "wg.key"),
+			AutoCert: true,
+		},
+	}
+	nodeCfg.ApplyDefaults()
+	nObj, err := node.New(nodeCfg)
+	if err != nil {
+		t.Fatalf("node.New udp-obfs: %v", err)
+	}
+	go func() { _ = nObj.Run(ctx) }()
+	time.Sleep(150 * time.Millisecond)
+
+	hubCfg := &config.Config{
+		Mode:      config.ModeHub,
+		Transport: config.TransportUDPObfs,
+		Token:     token,
+		AdminAPI:  "127.0.0.1:0",
+		TLS: config.TLSConfig{
+			CertFile: filepath.Join(dir, "h.crt"),
+			KeyFile:  filepath.Join(dir, "h.key"),
+			AutoCert: true,
+		},
+		PingInterval: config.Duration{Duration: 2 * time.Second},
+		ReconnectMin: config.Duration{Duration: 200 * time.Millisecond},
+		ReconnectMax: config.Duration{Duration: 1 * time.Second},
+		Peers: []config.PeerConfig{
+			{NodeID: "wg-obfs-1", Addr: nodeListen, PoolSize: 2, Transport: config.TransportUDPObfs},
+		},
+		Routes: []config.RouteConfig{
+			{Name: "wireguard", Node: "wg-obfs-1", Protocol: config.ProtoUDP, BindIP: "127.0.0.1", Ports: []string{fmt.Sprintf("%d->%s", iranPortUDP, wgUDPAddr)}},
+		},
+	}
+	hubCfg.ApplyDefaults()
+	h, err := hub.New(hubCfg, "", "test")
+	if err != nil {
+		t.Fatalf("hub.New udp-obfs: %v", err)
+	}
+	hubErrCh := make(chan error, 1)
+	go func() { hubErrCh <- h.Serve(ctx) }()
+
+	waitForNodes(t, h, map[string]int{"wg-obfs-1": 2}, 8*time.Second)
+
+	for i := 0; i < 3; i++ {
+		msg := fmt.Sprintf("wg-pkt-%d", i)
+		if got := udpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortUDP), msg); got != "WG-OBFS:"+msg {
+			t.Fatalf("udp-obfs roundtrip got %q, want %q", got, "WG-OBFS:"+msg)
+		}
+	}
+
+	cancel()
+	select {
+	case err := <-hubErrCh:
+		if err != nil {
+			t.Fatalf("udp-obfs hub.Serve error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("udp-obfs hub did not shut down cleanly")
 	}
 }

@@ -101,6 +101,8 @@ func newServer(mode string, panelCfg config.PanelConfig, h *hub.Hub, n *node.Nod
 	// Node (Foreign) Panel APIs
 	mux.HandleFunc("/api/node/overview", s.requireAuth(s.handleNodeOverview))
 	mux.HandleFunc("/api/node/switch", s.requireAuth(s.handleNodeSwitch))
+	mux.HandleFunc("/api/node/listener/add", s.requireAuth(s.handleNodeListenerAdd))
+	mux.HandleFunc("/api/node/listener/remove", s.requireAuth(s.handleNodeListenerRemove))
 
 	// Foreign Agent Control APIs (HMAC-SHA256 authenticated using shared tunnel token)
 	mux.HandleFunc("/api/agent/ping", s.requireAgentHMAC(s.handleAgentPing))
@@ -511,7 +513,12 @@ func (s *Server) handleHubConnect(w http.ResponseWriter, r *http.Request) {
 				InsecureSkipVerify: payload.CertPin == "",
 			},
 		}
-		needRemoteApply = true
+		// Only switch Foreign Node's transport if the user explicitly chose a different protocol/SNI
+		// (Quick Connect preserves Foreign Node's live listener so other Iran servers are never disrupted!)
+		if (strings.TrimSpace(req.Transport) != "" && tr != payload.Transport) ||
+			(strings.TrimSpace(req.SNI) != "" && sni != payload.SNI) {
+			needRemoteApply = true
+		}
 	} else if strings.TrimSpace(req.NodeID) != "" {
 		found := false
 		for _, existing := range cfg.Peers {
@@ -554,7 +561,11 @@ func (s *Server) handleHubConnect(w http.ResponseWriter, r *http.Request) {
 	// Only notify Foreign Agent when transport/SNI actually changed (pool-only updates stay 100% zero-downtime!)
 	remoteApplied := false
 	if needRemoteApply && peer.AgentAddr != "" {
-		if err := ApplyRemoteTransport(r.Context(), peer.AgentAddr, peer.Token, peer.Transport, peer.TLS.SNI, peer.WSPath); err == nil {
+		targetPort := 0
+		if _, pStr, err := net.SplitHostPort(peer.Addr); err == nil {
+			targetPort, _ = strconv.Atoi(pStr)
+		}
+		if err := ApplyRemoteTransport(r.Context(), peer.AgentAddr, peer.Token, targetPort, peer.Transport, peer.TLS.SNI, peer.WSPath); err == nil {
 			remoteApplied = true
 		} else {
 			log.Printf("[panel] remote agent apply to %s skipped/failed: %v", peer.AgentAddr, err)
@@ -734,6 +745,7 @@ func (s *Server) handleNodeSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Port      int    `json:"port"`
 		Transport string `json:"transport"`
 		SNI       string `json:"sni"`
 		WSPath    string `json:"ws_path"`
@@ -742,7 +754,50 @@ func (s *Server) handleNodeSwitch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	if err := s.node.SwitchDirectTransport(req.Transport, req.SNI, req.WSPath, true); err != nil {
+	if err := s.node.SwitchPortTransport(req.Port, req.Transport, req.SNI, req.WSPath, true); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "snapshot": s.node.Snapshot()})
+}
+
+func (s *Server) handleNodeListenerAdd(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || s.node == nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	var req struct {
+		ID        string `json:"id"`
+		Port      int    `json:"port"`
+		Transport string `json:"transport"`
+		SNI       string `json:"sni"`
+		WSPath    string `json:"ws_path"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	ex, err := s.node.AddExtraListener(req.ID, req.Port, req.Transport, req.SNI, req.WSPath)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "listener": ex, "snapshot": s.node.Snapshot()})
+}
+
+func (s *Server) handleNodeListenerRemove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || s.node == nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	var req struct {
+		Port int `json:"port"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := s.node.RemoveExtraListener(req.Port); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -784,6 +839,7 @@ func (s *Server) handleAgentPing(w http.ResponseWriter, _ *http.Request, _ []byt
 
 func (s *Server) handleAgentProbe(w http.ResponseWriter, _ *http.Request, body []byte) {
 	var req struct {
+		Port      int    `json:"port"`
 		Transport string `json:"transport"`
 		SNI       string `json:"sni"`
 		WSPath    string `json:"ws_path"`
@@ -792,15 +848,16 @@ func (s *Server) handleAgentProbe(w http.ResponseWriter, _ *http.Request, body [
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	if err := s.node.SwitchDirectTransport(req.Transport, req.SNI, req.WSPath, false); err != nil {
+	if err := s.node.SwitchPortTransport(req.Port, req.Transport, req.SNI, req.WSPath, false); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "transport": req.Transport})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "port": req.Port, "transport": req.Transport})
 }
 
 func (s *Server) handleAgentApply(w http.ResponseWriter, _ *http.Request, body []byte) {
 	var req struct {
+		Port      int    `json:"port"`
 		Transport string `json:"transport"`
 		SNI       string `json:"sni"`
 		WSPath    string `json:"ws_path"`
@@ -809,15 +866,21 @@ func (s *Server) handleAgentApply(w http.ResponseWriter, _ *http.Request, body [
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	if err := s.node.SwitchDirectTransport(req.Transport, req.SNI, req.WSPath, true); err != nil {
+	if err := s.node.SwitchPortTransport(req.Port, req.Transport, req.SNI, req.WSPath, true); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "transport": req.Transport})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "port": req.Port, "transport": req.Transport})
 }
 
-func (s *Server) handleAgentRestore(w http.ResponseWriter, _ *http.Request, _ []byte) {
-	if err := s.node.RestoreConfiguredTransport(); err != nil {
+func (s *Server) handleAgentRestore(w http.ResponseWriter, _ *http.Request, body []byte) {
+	var req struct {
+		Port int `json:"port"`
+	}
+	if len(body) > 0 {
+		_ = json.Unmarshal(body, &req)
+	}
+	if err := s.node.RestorePortTransport(req.Port); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

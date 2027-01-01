@@ -590,6 +590,11 @@
           <div>
             <label data-i18n="colProto">پروتکل</label>
             <select id="nodeTrSelect">
+              <optgroup label="🛡️ اختصاصی وایرگارد و ضد فیلتر TLS (جدید)">
+                <option value="udp-obfs">udp-obfs (Stateless Obfuscated UDP — بهترین برای وایرگارد 51820 UDP)</option>
+                <option value="kcp-fast">kcp-fast (Turbo UDP KCP 5ms — عالی برای وایرگارد + TCP)</option>
+                <option value="ws-direct">ws-direct (1-to-1 HTTP WS + AES-256 — بدون TLS، عالی برای سرورهای ضد-TLS)</option>
+              </optgroup>
               <optgroup label="⚡ فوق‌سریع بدون صف (Zero-HoL 1-to-1 — بالاترین سرعت و کمترین پینگ)">
                 <option value="utls-wss-direct">utls-wss-direct (1-to-1 Chrome uTLS + WS — بهترین ضد DPI + بدون افت سرعت)</option>
                 <option value="utls-direct">utls-direct (1-to-1 Chrome uTLS 1.3 — بدون سربار WS، فوق‌العاده سریع)</option>
@@ -614,6 +619,53 @@
           </div>
         </div>
         <button class="btn btn-success" id="nodeSwitchBtn" type="button">✅ <span data-i18n="applyBtn">ذخیره و اعمال فوری</span></button>
+      </section>
+
+      <!-- Multi-Iran Independent Tunnel Ports -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">🔌 <span>پورت‌های تانل جداگانه (برای سرور ایران دوم / وایرگارد — بدون قطع شدن سرور اول!)</span></h2>
+        </div>
+        <p class="card-sub">
+          اگر می‌خواهید یک سرور ایران دوم (مثلاً برای وایرگارد) را هم به همین سرور خارج وصل کنید، اینجا یک پورت جداگانه (مثلاً 2083) بسازید تا تست هوشمند و تغییر پروتکل آن هیچ تداخلی با سرور ایران اول نداشته باشد.
+        </p>
+        <div class="form-grid">
+          <div>
+            <label>نام دلخواه (Node ID)</label>
+            <input id="exIdInput" class="mono" placeholder="wg-53" />
+          </div>
+          <div>
+            <label>پورت تانل جدید (مثلاً 2083 یا 2096)</label>
+            <input id="exPortInput" class="mono" type="number" min="1" max="65535" value="2083" />
+          </div>
+          <div>
+            <label>پروتکل اولیه</label>
+            <select id="exTrSelect">
+              <option value="udp-obfs">udp-obfs (اختصاصی وایرگارد UDP)</option>
+              <option value="kcp-fast">kcp-fast (توربو UDP KCP)</option>
+              <option value="ws-direct" selected>ws-direct (ضد فیلتر TLS — بدون قطعی)</option>
+              <option value="tcp-direct">tcp-direct (AES-256 TCP)</option>
+              <option value="utls-direct">utls-direct (Chrome uTLS 1.3)</option>
+              <option value="utls-wss-direct">utls-wss-direct (Chrome uTLS + WS)</option>
+              <option value="raw-direct">raw-direct (Zero-Copy Splice)</option>
+            </select>
+          </div>
+        </div>
+        <button class="btn btn-primary" id="addExtraBtn" type="button">➕ ساخت پورت تانل جداگانه و کد اتصال</button>
+        <div class="table-wrap" style="margin-top:16px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Node ID</th>
+                <th>پورت</th>
+                <th>پروتکل</th>
+                <th>کد اتصال مستقل (TP2)</th>
+                <th>عملیات</th>
+              </tr>
+            </thead>
+            <tbody id="extraListenersBody"></tbody>
+          </table>
+        </div>
       </section>
     </div>
   </div>
@@ -669,7 +721,7 @@ const I18N = {
     manualSwitch: 'تغییر دستی پروتکل (اختیاری)',
     applyBtn: 'ذخیره و اعمال فوری',
     copied: 'کد اتصال کپی شد!',
-    testing: 'در حال تست واقعی هر ۱۲ پروتکل (شامل ۴ پروتکل فوق‌سریع Zero-HoL)... ۱۵ تا ۳۰ ثانیه',
+    testing: 'در حال تست واقعی هر ۱۵ پروتکل (شامل پروتکل‌های اختصاصی وایرگارد و Zero-HoL)... ۱۵ تا ۳۰ ثانیه',
     recommended: '⭐ پیشنهادی',
     connectWith: 'اتصال با این پروتکل',
     retest: '⚡ تست مجدد',
@@ -726,7 +778,7 @@ const I18N = {
     manualSwitch: 'Manual Protocol Switch (Optional)',
     applyBtn: 'Save & Apply',
     copied: 'Pairing code copied!',
-    testing: 'Benchmarking all 12 protocols (including 4 Zero-HoL direct engines)... 15-30s',
+    testing: 'Benchmarking all 15 protocols (including WireGuard UDP & Zero-HoL)... 15-30s',
     recommended: '⭐ Best',
     connectWith: 'Connect',
     retest: '⚡ Re-Test',
@@ -970,8 +1022,48 @@ async function refreshNode() {
     $('nodePairCode').textContent = snap.pairing_code || 'Direct mode required';
     if (document.activeElement !== $('nodeTrSelect')) $('nodeTrSelect').value = snap.transport || 'wss-mux';
     if (document.activeElement !== $('nodeSniInput') && snap.sni) $('nodeSniInput').value = snap.sni;
+
+    const extras = snap.extra_listeners || [];
+    const tbody = $('extraListenersBody');
+    if (tbody) {
+      if (extras.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="empty-msg">هنوز پورت تانل جداگانه‌ای ساخته نشده است.</td></tr>`;
+      } else {
+        tbody.innerHTML = extras.map((ex) => `<tr>
+          <td class="mono"><strong>${esc(ex.id)}</strong></td>
+          <td class="mono">${ex.port}</td>
+          <td><span class="badge info mono">${esc(ex.transport)}</span></td>
+          <td><button class="btn btn-sm btn-primary" onclick="copyText('${esc(ex.pairing_code)}')">📋 کپی کد اتصال (${ex.port})</button></td>
+          <td><button class="btn btn-sm btn-danger" onclick="removeExtraListener(${ex.port})">حذف</button></td>
+        </tr>`).join('');
+      }
+    }
   } catch (e) {}
 }
+
+window.copyText = async function(txt) {
+  try {
+    await navigator.clipboard.writeText(txt);
+    showToast(I18N[lang].copied);
+  } catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    showToast(I18N[lang].copied);
+  }
+};
+
+window.removeExtraListener = async function(port) {
+  if (!confirm(`حذف پورت تانل جداگانه ${port}؟`)) return;
+  try {
+    await api('/api/node/listener/remove', { method: 'POST', body: JSON.stringify({ port }) });
+    showToast(`پورت ${port} حذف شد`);
+    await refreshNode();
+  } catch (e) { showToast(e.message, true); }
+};
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -1209,6 +1301,25 @@ $('nodeSwitchBtn').addEventListener('click', async () => {
       })
     });
     showToast(I18N[lang].connectedOk);
+    await refreshNode();
+  } catch (e) { showToast(e.message, true); }
+});
+
+$('addExtraBtn').addEventListener('click', async () => {
+  const port = parseInt($('exPortInput').value, 10);
+  if (!port || port < 1 || port > 65535) { showToast('شماره پورت معتبر وارد کنید', true); return; }
+  try {
+    await api('/api/node/listener/add', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: $('exIdInput').value.trim() || `wg-${port}`,
+        port,
+        transport: $('exTrSelect').value,
+        sni: $('nodeSniInput').value.trim() || 'aparat.com'
+      })
+    });
+    showToast(`پورت جداگانه ${port} فعال شد! کد اتصالش را کپی و در سرور ایران دوم وارد کنید.`);
+    $('exIdInput').value = '';
     await refreshNode();
   } catch (e) { showToast(e.message, true); }
 });

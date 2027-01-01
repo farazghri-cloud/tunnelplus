@@ -25,12 +25,18 @@ func kcpBlockCrypt(token string) (kcp.BlockCrypt, error) {
 	return kcp.NewAESBlockCrypt(key[:])
 }
 
-func tuneKCP(sess *kcp.UDPSession) {
+func tuneKCP(sess *kcp.UDPSession, turbo bool) {
 	sess.SetStreamMode(true)
 	sess.SetWriteDelay(false)
-	// Fast/turbo mode: nodelay=1, interval=10ms, resend=2, nc=1 (disables slow TCP-like cwnd collapse under loss!)
-	sess.SetNoDelay(1, 10, 2, 1)
-	sess.SetWindowSize(2048, 2048)
+	if turbo {
+		// kcp-fast: ultra-low latency 5ms tick, 4096 window, zero FEC overhead (ideal for WireGuard/gaming)
+		sess.SetNoDelay(1, 5, 2, 1)
+		sess.SetWindowSize(4096, 4096)
+	} else {
+		// kcp-mux: 10ms tick + 10/3 Reed-Solomon FEC for heavy packet-loss links
+		sess.SetNoDelay(1, 10, 2, 1)
+		sess.SetWindowSize(2048, 2048)
+	}
 	sess.SetMtu(1350)
 	sess.SetACKNoDelay(true)
 	_ = sess.SetReadBuffer(8 * 1024 * 1024)
@@ -41,15 +47,20 @@ type kcpServer struct {
 	cfg       *config.Config
 	allow     AllowFunc
 	onSession SessionHandler
+	turbo     bool
 	ln        *kcp.Listener
 }
 
-func newKCPServer(cfg *config.Config, allow AllowFunc, onSession SessionHandler) (*kcpServer, error) {
+func newKCPServer(cfg *config.Config, allow AllowFunc, onSession SessionHandler, turbo bool) (*kcpServer, error) {
 	block, err := kcpBlockCrypt(cfg.Token)
 	if err != nil {
 		return nil, err
 	}
-	ln, err := kcp.ListenWithOptions(cfg.Listen, block, kcpDataShards, kcpParityShards)
+	dataShards, parityShards := kcpDataShards, kcpParityShards
+	if turbo {
+		dataShards, parityShards = 0, 0
+	}
+	ln, err := kcp.ListenWithOptions(cfg.Listen, block, dataShards, parityShards)
 	if err != nil {
 		return nil, fmt.Errorf("kcp listen %s: %w", cfg.Listen, err)
 	}
@@ -59,6 +70,7 @@ func newKCPServer(cfg *config.Config, allow AllowFunc, onSession SessionHandler)
 		cfg:       cfg,
 		allow:     allow,
 		onSession: onSession,
+		turbo:     turbo,
 		ln:        ln,
 	}, nil
 }
@@ -85,7 +97,7 @@ func (s *kcpServer) Serve(ctx context.Context) error {
 func (s *kcpServer) Close() error { return s.ln.Close() }
 
 func (s *kcpServer) handleConn(conn *kcp.UDPSession) {
-	tuneKCP(conn)
+	tuneKCP(conn, s.turbo)
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 
 	info, rejectCode, err := protocol.ReadAndVerifyHandshake(conn, s.cfg.Token)
@@ -120,16 +132,20 @@ func (s *kcpServer) handleConn(conn *kcp.UDPSession) {
 	})
 }
 
-func dialKCP(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSession, error) {
+func dialKCP(ctx context.Context, cfg *config.Config, poolSlot uint16, turbo bool) (MuxSession, error) {
 	block, err := kcpBlockCrypt(cfg.Token)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := kcp.DialWithOptions(cfg.HubAddr, block, kcpDataShards, kcpParityShards)
+	dataShards, parityShards := kcpDataShards, kcpParityShards
+	if turbo {
+		dataShards, parityShards = 0, 0
+	}
+	conn, err := kcp.DialWithOptions(cfg.HubAddr, block, dataShards, parityShards)
 	if err != nil {
 		return nil, fmt.Errorf("kcp dial %s: %w", cfg.HubAddr, err)
 	}
-	tuneKCP(conn)
+	tuneKCP(conn, turbo)
 
 	stopWatch := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))

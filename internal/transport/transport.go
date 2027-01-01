@@ -77,7 +77,8 @@ func NewServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSess
 		return newQUICServer(cfg, cert, allow, onSession)
 	case config.TransportTCP:
 		return newTCPAEADServer(cfg, allow, onSession)
-	case config.TransportUTLSWSSDirect, config.TransportUTLSDirect, config.TransportTCPDirect, config.TransportRawDirect, config.TransportWSDirect:
+	case config.TransportUTLSWSSDirect, config.TransportUTLSDirect, config.TransportTCPDirect, config.TransportRawDirect, config.TransportWSDirect,
+		config.TransportTCPStealth, config.TransportTLSFrag, config.TransportFakeTLS:
 		return newDirectPoolServer(cfg, cert, allow, onSession)
 	case config.TransportUDPObfs:
 		return newUDPObfsServer(cfg, allow, onSession)
@@ -107,7 +108,8 @@ func Dial(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSession,
 		return dialQUIC(ctx, cfg, poolSlot)
 	case config.TransportTCP:
 		return dialTCPAEAD(ctx, cfg, poolSlot)
-	case config.TransportUTLSWSSDirect, config.TransportUTLSDirect, config.TransportTCPDirect, config.TransportRawDirect, config.TransportWSDirect:
+	case config.TransportUTLSWSSDirect, config.TransportUTLSDirect, config.TransportTCPDirect, config.TransportRawDirect, config.TransportWSDirect,
+		config.TransportTCPStealth, config.TransportTLSFrag, config.TransportFakeTLS:
 		return dialDirectPool(ctx, cfg, poolSlot)
 	case config.TransportUDPObfs:
 		return dialUDPObfs(ctx, cfg, poolSlot)

@@ -33,6 +33,9 @@ const (
 	TransportWSDirect      = "ws-direct"
 	TransportKCPFast       = "kcp-fast"
 	TransportUDPObfs       = "udp-obfs"
+	TransportTCPStealth    = "tcp-stealth"
+	TransportTLSFrag       = "tls-frag"
+	TransportFakeTLS       = "faketls"
 
 	StrategyFailover   = "failover"
 	StrategyLeastRTT   = "least-rtt"
@@ -345,13 +348,14 @@ func (c *Config) ApplyDefaults() {
 	}
 }
 
-// IsValidTransport reports whether name is one of the 15 supported TunnelPlus transports.
+// IsValidTransport reports whether name is one of the 18 supported TunnelPlus transports.
 func IsValidTransport(name string) bool {
 	switch name {
 	case TransportWSS, TransportTLS, TransportQUIC, TransportTCP,
 		TransportUTLSWSS, TransportUTLSTLS, TransportH2, TransportKCP,
 		TransportUTLSWSSDirect, TransportUTLSDirect, TransportTCPDirect, TransportRawDirect,
-		TransportWSDirect, TransportKCPFast, TransportUDPObfs:
+		TransportWSDirect, TransportKCPFast, TransportUDPObfs,
+		TransportTCPStealth, TransportTLSFrag, TransportFakeTLS:
 		return true
 	default:
 		return false
@@ -363,7 +367,7 @@ func IsValidTransport(name string) bool {
 func IsDirectPoolTransport(name string) bool {
 	switch name {
 	case TransportUTLSWSSDirect, TransportUTLSDirect, TransportTCPDirect, TransportRawDirect,
-		TransportWSDirect, TransportUDPObfs:
+		TransportWSDirect, TransportUDPObfs, TransportTCPStealth, TransportTLSFrag, TransportFakeTLS:
 		return true
 	default:
 		return false

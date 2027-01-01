@@ -590,7 +590,12 @@
           <div>
             <label data-i18n="colProto">پروتکل</label>
             <select id="nodeTrSelect">
-              <optgroup label="🛡️ اختصاصی وایرگارد و ضد فیلتر TLS (جدید)">
+              <optgroup label="🥷 ضد-DPI فوق‌پیشرفته (Stealth / Fragment / FakeTLS — جدید)">
+                <option value="tcp-stealth">tcp-stealth (Stealth TCP — طول رمزنگاری‌شده + فرگمنت + پدینگ تصادفی)</option>
+                <option value="tls-frag">tls-frag (Chrome uTLS 1.3 با فرگمنت ClientHello — دور زدن فیلتر SNI)</option>
+                <option value="faketls">faketls (شبیه‌ساز رکورد TLS 1.3 یک‌مرحله‌ای — بدون سرتیفیکیت واقعی)</option>
+              </optgroup>
+              <optgroup label="🛡️ اختصاصی وایرگارد و ضد فیلتر TLS">
                 <option value="udp-obfs">udp-obfs (Stateless Obfuscated UDP — بهترین برای وایرگارد 51820 UDP)</option>
                 <option value="kcp-fast">kcp-fast (Turbo UDP KCP 5ms — عالی برای وایرگارد + TCP)</option>
                 <option value="ws-direct">ws-direct (1-to-1 HTTP WS + AES-256 — بدون TLS، عالی برای سرورهای ضد-TLS)</option>
@@ -641,9 +646,12 @@
           <div>
             <label>پروتکل اولیه</label>
             <select id="exTrSelect">
-              <option value="udp-obfs">udp-obfs (اختصاصی وایرگارد UDP)</option>
-              <option value="kcp-fast">kcp-fast (توربو UDP KCP)</option>
-              <option value="ws-direct" selected>ws-direct (ضد فیلتر TLS — بدون قطعی)</option>
+              <option value="tcp-stealth" selected>tcp-stealth (🥷 مخفی ضد-DPI شدید — پیشنهادی)</option>
+              <option value="tls-frag">tls-frag (✂️ Chrome uTLS فرگمنت‌شده)</option>
+              <option value="faketls">faketls (🎭 شبیه‌ساز TLS 1.3)</option>
+              <option value="udp-obfs">udp-obfs (🛡️ اختصاصی وایرگارد UDP)</option>
+              <option value="kcp-fast">kcp-fast (⚡ توربو UDP KCP)</option>
+              <option value="ws-direct">ws-direct (ضد فیلتر TLS — HTTP WS)</option>
               <option value="tcp-direct">tcp-direct (AES-256 TCP)</option>
               <option value="utls-direct">utls-direct (Chrome uTLS 1.3)</option>
               <option value="utls-wss-direct">utls-wss-direct (Chrome uTLS + WS)</option>
@@ -721,7 +729,7 @@ const I18N = {
     manualSwitch: 'تغییر دستی پروتکل (اختیاری)',
     applyBtn: 'ذخیره و اعمال فوری',
     copied: 'کد اتصال کپی شد!',
-    testing: 'در حال تست واقعی هر ۱۵ پروتکل (شامل پروتکل‌های اختصاصی وایرگارد و Zero-HoL)... ۱۵ تا ۳۰ ثانیه',
+    testing: 'در حال تست واقعی هر ۱۸ پروتکل (شامل tcp-stealth، tls-frag، faketls و وایرگارد)... ۲۰ تا ۴۰ ثانیه',
     recommended: '⭐ پیشنهادی',
     connectWith: 'اتصال با این پروتکل',
     retest: '⚡ تست مجدد',
@@ -778,7 +786,7 @@ const I18N = {
     manualSwitch: 'Manual Protocol Switch (Optional)',
     applyBtn: 'Save & Apply',
     copied: 'Pairing code copied!',
-    testing: 'Benchmarking all 15 protocols (including WireGuard UDP & Zero-HoL)... 15-30s',
+    testing: 'Benchmarking all 18 protocols (including tcp-stealth, tls-frag, faketls & WireGuard)... 20-40s',
     recommended: '⭐ Best',
     connectWith: 'Connect',
     retest: '⚡ Re-Test',

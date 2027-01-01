@@ -419,6 +419,9 @@ func runMultiNodeScenario(t *testing.T, tr string) {
 
 func TestEndToEndDirectModeAllTransports(t *testing.T) {
 	transports := []string{
+		config.TransportTCPStealth,
+		config.TransportTLSFrag,
+		config.TransportFakeTLS,
 		config.TransportUTLSWSSDirect,
 		config.TransportUTLSDirect,
 		config.TransportWSDirect,

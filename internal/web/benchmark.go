@@ -34,6 +34,12 @@ type BenchmarkResult struct {
 
 func transportTag(tr string) string {
 	switch tr {
+	case config.TransportTCPStealth:
+		return "🥷 Stealth TCP: Encrypted Lengths + Fragmented Preamble + Random Pad"
+	case config.TransportTLSFrag:
+		return "✂️ Fragmented Chrome uTLS 1.3 (SNI DPI Bypass)"
+	case config.TransportFakeTLS:
+		return "🎭 FakeTLS 1.3 Mimicry (1-RTT TLS Records, No Real Cert)"
 	case config.TransportUDPObfs:
 		return "🛡️ WireGuard Turbo: Stateless Obfuscated UDP (فقط UDP)"
 	case config.TransportKCPFast:
@@ -69,10 +75,13 @@ func transportTag(tr string) string {
 	}
 }
 
-// RunBenchmark tests all 15 supported transports between the Iran Hub and a Foreign Node,
+// RunBenchmark tests all 18 supported transports between the Iran Hub and a Foreign Node,
 // measuring real handshake, RTT latency (3x ping), and 4-stream parallel throughput (1 MiB total).
 func RunBenchmark(ctx context.Context, payload protocol.PairingPayload) ([]BenchmarkResult, bool) {
 	allTransports := []string{
+		config.TransportTCPStealth,
+		config.TransportTLSFrag,
+		config.TransportFakeTLS,
 		config.TransportUTLSWSSDirect,
 		config.TransportUTLSDirect,
 		config.TransportWSDirect,
@@ -339,6 +348,12 @@ func markRecommended(results []BenchmarkResult) {
 		speedFactor := math.Min(r.SpeedMbps, 400.0) * 0.65
 		bonus := 0.0
 		switch r.Transport {
+		case config.TransportTCPStealth:
+			bonus = 11.5 // Encrypted lengths + fragmented preamble + random padding
+		case config.TransportTLSFrag:
+			bonus = 11.2 // ClientHello-fragmented Chrome uTLS 1.3
+		case config.TransportFakeTLS:
+			bonus = 11.0 // 1-RTT TLS 1.3 record mimicry
 		case config.TransportUTLSWSSDirect:
 			bonus = 11.0 // Zero-HoL 1-to-1 Chrome uTLS + WS (best DPI + per-flow speed)
 		case config.TransportUTLSDirect:

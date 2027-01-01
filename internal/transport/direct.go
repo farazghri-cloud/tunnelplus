@@ -87,10 +87,10 @@ func newDirectPoolServer(cfg *config.Config, cert tls.Certificate, allow AllowFu
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       60 * time.Second,
 		}
-	case config.TransportUTLSDirect:
+	case config.TransportUTLSDirect, config.TransportTLSFrag:
 		s.tlsCfg = tpcrypto.BuildHubTLSConfig(cert, []string{"http/1.1"})
-	case config.TransportTCPDirect, config.TransportRawDirect:
-		// Raw TCP listener (AES-256-GCM or HMAC + zero-copy splice)
+	case config.TransportTCPDirect, config.TransportRawDirect, config.TransportTCPStealth, config.TransportFakeTLS:
+		// Raw TCP listener (AES-256-GCM, Stealth, FakeTLS, or HMAC + zero-copy splice)
 	default:
 		_ = rawLn.Close()
 		return nil, fmt.Errorf("unsupported direct-pool transport: %s", cfg.Transport)
@@ -203,7 +203,7 @@ func (s *directPoolServer) handleRawConn(ctx context.Context, rawConn net.Conn) 
 	remote := rawConn.RemoteAddr().String()
 
 	switch s.cfg.Transport {
-	case config.TransportUTLSDirect:
+	case config.TransportUTLSDirect, config.TransportTLSFrag:
 		tlsConn := tls.Server(rawConn, s.tlsCfg)
 		hsCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := tlsConn.HandshakeContext(hsCtx)
@@ -234,6 +234,24 @@ func (s *directPoolServer) handleRawConn(ctx context.Context, rawConn net.Conn) 
 			return
 		}
 		s.finishHandshakeAndDispatch(encConn, remote)
+
+	case config.TransportTCPStealth:
+		_ = rawConn.SetDeadline(time.Now().Add(10 * time.Second))
+		stConn, err := newStealthConn(rawConn, s.cfg.Token, true)
+		if err != nil {
+			_ = rawConn.Close()
+			return
+		}
+		s.finishHandshakeAndDispatch(stConn, remote)
+
+	case config.TransportFakeTLS:
+		_ = rawConn.SetDeadline(time.Now().Add(10 * time.Second))
+		ftConn, err := newFakeTLSConn(rawConn, s.cfg.Token, s.cfg.TLS.SNI, true)
+		if err != nil {
+			_ = rawConn.Close()
+			return
+		}
+		s.finishHandshakeAndDispatch(ftConn, remote)
 
 	case config.TransportRawDirect:
 		pConn := newPeekConn(rawConn)
@@ -649,6 +667,42 @@ func dialOneDirectConn(ctx context.Context, cfg *config.Config, poolSlot uint16)
 		if err != nil {
 			return nil, 0, err
 		}
+
+	case config.TransportTLSFrag:
+		conn, err = dialUTLSFragStreamConn(ctx, cfg.HubAddr, cfg.TLS)
+		if err != nil {
+			return nil, 0, err
+		}
+
+	case config.TransportTCPStealth:
+		nd := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}
+		rawConn, derr := nd.DialContext(ctx, "tcp", cfg.HubAddr)
+		if derr != nil {
+			return nil, 0, fmt.Errorf("tcp-stealth dial %s: %w", cfg.HubAddr, derr)
+		}
+		tuneStreamTCPConn(rawConn)
+		_ = rawConn.SetDeadline(time.Now().Add(10 * time.Second))
+		stConn, serr := newStealthConn(rawConn, cfg.Token, false)
+		if serr != nil {
+			_ = rawConn.Close()
+			return nil, 0, fmt.Errorf("tcp-stealth setup: %w", serr)
+		}
+		conn = stConn
+
+	case config.TransportFakeTLS:
+		nd := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}
+		rawConn, derr := nd.DialContext(ctx, "tcp", cfg.HubAddr)
+		if derr != nil {
+			return nil, 0, fmt.Errorf("faketls dial %s: %w", cfg.HubAddr, derr)
+		}
+		tuneStreamTCPConn(rawConn)
+		_ = rawConn.SetDeadline(time.Now().Add(10 * time.Second))
+		ftConn, ferr := newFakeTLSConn(rawConn, cfg.Token, cfg.TLS.SNI, false)
+		if ferr != nil {
+			_ = rawConn.Close()
+			return nil, 0, fmt.Errorf("faketls setup: %w", ferr)
+		}
+		conn = ftConn
 
 	case config.TransportTCPDirect:
 		nd := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}

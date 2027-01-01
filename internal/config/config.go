@@ -21,6 +21,7 @@ const (
 	TransportWSS  = "wss-mux"
 	TransportTLS  = "tls-mux"
 	TransportQUIC = "quic"
+	TransportTCP  = "tcp-mux"
 
 	StrategyFailover   = "failover"
 	StrategyLeastRTT   = "least-rtt"
@@ -247,9 +248,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("invalid mode %q (expected %q or %q)", c.Mode, ModeHub, ModeNode)
 	}
 	switch c.Transport {
-	case TransportWSS, TransportTLS, TransportQUIC:
+	case TransportWSS, TransportTLS, TransportQUIC, TransportTCP:
 	default:
-		return fmt.Errorf("invalid transport %q (expected %s, %s, or %s)", c.Transport, TransportWSS, TransportTLS, TransportQUIC)
+		return fmt.Errorf("invalid transport %q (expected %s, %s, %s, or %s)", c.Transport, TransportWSS, TransportTLS, TransportQUIC, TransportTCP)
 	}
 	if len(strings.TrimSpace(c.Token)) < 16 {
 		return errors.New("token must be at least 16 characters")

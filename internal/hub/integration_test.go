@@ -159,6 +159,7 @@ func TestEndToEndMultiNodeAllTransports(t *testing.T) {
 		config.TransportWSS,
 		config.TransportTLS,
 		config.TransportQUIC,
+		config.TransportTCP,
 	}
 
 	for _, tr := range transports {
@@ -314,6 +315,27 @@ func runMultiNodeScenario(t *testing.T, tr string) {
 	go func() { _ = nlNode.Run(nlCtx) }()
 
 	waitForNodes(t, h3, map[string]int{"de-1": 2, "nl-1": 2}, 10*time.Second)
+
+	// Verify initial RTT ping succeeded on both foreign nodes
+	rttDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(rttDeadline) {
+		snap := h3.Snapshot()
+		allMeasured := len(snap.Nodes) == 2
+		for _, n := range snap.Nodes {
+			if n.RTTMs <= 0 {
+				allMeasured = false
+			}
+		}
+		if allMeasured {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, n := range h3.Snapshot().Nodes {
+		if n.RTTMs <= 0 {
+			t.Fatalf("expected positive RTT for node %q on %s, got %.2f", n.NodeID, tr, n.RTTMs)
+		}
+	}
 
 	// 1. Test TCP forwarding to Foreign 1 (de-1)
 	gotDE := tcpRoundTrip(t, fmt.Sprintf("127.0.0.1:%d", iranPortDE), "ping-germany")

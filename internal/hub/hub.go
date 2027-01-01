@@ -489,20 +489,22 @@ func (h *Hub) pingLoop(ctx context.Context) {
 }
 
 func (h *Hub) pingSession(ctx context.Context, entry *nodeEntry, sess transport.MuxSession) {
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	start := time.Now()
 	st, err := sess.OpenStream(pingCtx)
 	if err != nil {
+		log.Printf("[hub] ping OpenStream failed for %q: %v", entry.id, err)
 		_ = sess.Close()
 		entry.removeSession(sess)
 		return
 	}
 	defer st.Close()
-	_ = st.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = st.SetDeadline(time.Now().Add(10 * time.Second))
 
 	if err := protocol.WriteStreamHeader(st, protocol.StreamTypePing, ""); err != nil {
+		log.Printf("[hub] ping WriteStreamHeader failed for %q: %v", entry.id, err)
 		_ = sess.Close()
 		entry.removeSession(sess)
 		return
@@ -510,12 +512,14 @@ func (h *Hub) pingSession(ctx context.Context, entry *nodeEntry, sess transport.
 	var payload [8]byte
 	binary.BigEndian.PutUint64(payload[:], uint64(start.UnixNano()))
 	if _, err := st.Write(payload[:]); err != nil {
+		log.Printf("[hub] ping Write failed for %q: %v", entry.id, err)
 		_ = sess.Close()
 		entry.removeSession(sess)
 		return
 	}
 	var echo [8]byte
 	if _, err := io.ReadFull(st, echo[:]); err != nil {
+		log.Printf("[hub] ping ReadFull echo failed for %q: %v", entry.id, err)
 		_ = sess.Close()
 		entry.removeSession(sess)
 		return

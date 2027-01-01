@@ -101,24 +101,24 @@ func (n *Node) runWorker(ctx context.Context, slot uint16) {
 		log.Printf("[node/%s] slot #%d connected to hub %s via %s (active_pool=%d/%d)",
 			n.cfg.NodeID, slot, n.cfg.HubAddr, n.cfg.Transport, active, n.cfg.PoolSize)
 
-		n.serveSession(ctx, sess)
+		serveErr := n.serveSession(ctx, sess)
 
 		_ = sess.Close()
 		rem := n.activeConns.Add(-1)
 		if ctx.Err() != nil {
 			return
 		}
-		log.Printf("[node/%s] slot #%d disconnected (active_pool=%d/%d), reconnecting...",
-			n.cfg.NodeID, slot, rem, n.cfg.PoolSize)
+		log.Printf("[node/%s] slot #%d disconnected: %v (active_pool=%d/%d), reconnecting...",
+			n.cfg.NodeID, slot, serveErr, rem, n.cfg.PoolSize)
 		sleepWithJitter(ctx, backoff)
 	}
 }
 
-func (n *Node) serveSession(ctx context.Context, sess transport.MuxSession) {
+func (n *Node) serveSession(ctx context.Context, sess transport.MuxSession) error {
 	for {
 		stream, err := sess.AcceptStream(ctx)
 		if err != nil {
-			return
+			return err
 		}
 		go n.handleStream(ctx, stream)
 	}

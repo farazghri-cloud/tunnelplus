@@ -48,16 +48,18 @@ service_state() {
 
 choose_transport() {
     echo -e "\nSelect Tunnel Transport Protocol:" >&2
-    echo -e "  ${GREEN}1)${NC} wss-mux  — WebSocket over TLS 1.3 + Yamux + Decoy HTTP ${YELLOW}(Recommended / Anti-DPI)${NC}" >&2
-    echo -e "  ${GREEN}2)${NC} tls-mux  — Raw TLS 1.3 + Yamux + Decoy HTTP ${YELLOW}(Lowest TCP Overhead)${NC}" >&2
-    echo -e "  ${GREEN}3)${NC} quic     — QUIC / HTTP3 UDP Native Multiplexing ${YELLOW}(Zero Head-of-Line Blocking)${NC}" >&2
+    echo -e "  ${GREEN}1)${NC} tcp-mux  — AES-256-GCM Encrypted TCP + Yamux ${YELLOW}(Fastest / Zero TLS-SNI DPI)${NC}" >&2
+    echo -e "  ${GREEN}2)${NC} wss-mux  — WebSocket over TLS 1.3 + Yamux + Decoy HTTP ${YELLOW}(CDN / HTTPS Camouflage)${NC}" >&2
+    echo -e "  ${GREEN}3)${NC} tls-mux  — Raw TLS 1.3 + Yamux + Decoy HTTP ${YELLOW}(TLS 1.3 Stream)${NC}" >&2
+    echo -e "  ${GREEN}4)${NC} quic     — QUIC / HTTP3 UDP Native Multiplexing ${YELLOW}(Zero Head-of-Line Blocking)${NC}" >&2
     local choice
-    read -rp "Choice [1-3, default 1]: " choice
+    read -rp "Choice [1-4, default 1]: " choice
     case "${choice:-1}" in
-        1) echo "wss-mux" ;;
-        2) echo "tls-mux" ;;
-        3) echo "quic" ;;
-        *) echo "wss-mux" ;;
+        1) echo "tcp-mux" ;;
+        2) echo "wss-mux" ;;
+        3) echo "tls-mux" ;;
+        4) echo "quic" ;;
+        *) echo "tcp-mux" ;;
     esac
 }
 

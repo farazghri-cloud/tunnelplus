@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -53,6 +54,8 @@ func NewServer(cfg *config.Config, cert tls.Certificate, allow AllowFunc, onSess
 		return newTLSServer(cfg, cert, allow, onSession)
 	case config.TransportQUIC:
 		return newQUICServer(cfg, cert, allow, onSession)
+	case config.TransportTCP:
+		return newTCPAEADServer(cfg, allow, onSession)
 	default:
 		return nil, fmt.Errorf("unsupported transport: %s", cfg.Transport)
 	}
@@ -67,6 +70,8 @@ func Dial(ctx context.Context, cfg *config.Config, poolSlot uint16) (MuxSession,
 		return dialTLS(ctx, cfg, poolSlot)
 	case config.TransportQUIC:
 		return dialQUIC(ctx, cfg, poolSlot)
+	case config.TransportTCP:
+		return dialTCPAEAD(ctx, cfg, poolSlot)
 	default:
 		return nil, fmt.Errorf("unsupported transport: %s", cfg.Transport)
 	}
@@ -88,7 +93,7 @@ func defaultYamuxConfig() *yamux.Config {
 	cfg.MaxStreamWindowSize = 1024 * 1024 // 1 MiB for high-BDP long-distance routes
 	cfg.StreamOpenTimeout = 15 * time.Second
 	cfg.StreamCloseTimeout = 30 * time.Second
-	cfg.LogOutput = io.Discard
+	cfg.LogOutput = os.Stderr
 	return cfg
 }
 
